@@ -1,0 +1,57 @@
+{
+  "name": "b2b-dj",
+  "productName": "B2B DJ",
+  "version": "0.2.0",
+  "description": "Back-to-back online entre dos DJs",
+  "main": "src/main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/lib.test.js && electron test/e2e.js",
+    "dist:mac": "electron-builder --mac --publish never && codesign --force --deep --sign - \"dist/mac-arm64/B2B DJ.app\"",
+    "dist:win": "electron-builder --win --x64 --publish never"
+  },
+  "build": {
+    "appId": "app.b2bdj.desktop",
+    "productName": "B2B DJ",
+    "files": [
+      "src/**/*",
+      "build/icon.png",
+      "package.json"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dir",
+          "arch": "arm64"
+        }
+      ],
+      "identity": null,
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "B2B DJ necesita leer el cable virtual por el que llega tu música de Rekordbox."
+      }
+    },
+    "win": {
+      "target": [
+        {
+          "target": "zip",
+          "arch": "x64"
+        }
+      ],
+      "signExecutable": false,
+      "artifactName": "B2B-DJ-Windows.zip"
+    }
+  },
+  "dependencies": {
+    "peerjs": "^1.5.5"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  },
+  "repository": "gabirz74/b2b-dj",
+  "license": "UNLICENSED"
+}

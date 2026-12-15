@@ -1,0 +1,35 @@
+name: Publicar versión
+
+# Se lanza al subir una etiqueta como v0.2.0. La etiqueta debe coincidir con la versión de package.json.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node --test test/lib.test.js
+      - name: Comprobar que la etiqueta coincide con la versión
+        run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
+      - run: npm run dist:mac
+      - run: npm run dist:win
+      - name: Preparar los archivos
+        run: ditto -c -k --keepParent "dist/mac-arm64/B2B DJ.app" dist/B2B-DJ-Mac.zip
+      - name: Crear la versión en GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME"
+          dist/B2B-DJ-Mac.zip dist/B2B-DJ-Windows.zip
+          --title "B2B DJ $GITHUB_REF_NAME"
+          --notes-file RELEASE_NOTES.md

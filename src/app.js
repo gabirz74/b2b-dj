@@ -1,0 +1,712 @@
+'use strict';
+
+/* global Peer, B2BLib, B2BUI */
+
+const $ = (id) => document.getElementById(id);
+const bridge = window.b2b; // solo existe dentro de la app de escritorio
+const isWindows = navigator.userAgent.includes('Windows');
+const params = new URLSearchParams(location.search);
+const ROOM_PREFIX = 'b2bdj-';
+// Solo para que los dos ordenadores se encuentren: el audio va directo entre ellos.
+const PEER_OPTIONS = {
+  config: { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }] },
+};
+const QUALITY_BITRATE = { alta: 256000, normal: 128000, ahorro: 64000 };
+
+// ---------- Ajustes guardados ----------
+
+const DEFAULTS = { name: '', chime: true, onTop: false, quality: 'alta', updates: true };
+const settings = JSON.parse(localStorage.getItem('b2b') || '{}');
+const pref = (key) => settings[key] ?? DEFAULTS[key];
+const save = (key, value) => {
+  settings[key] = value;
+  localStorage.setItem('b2b', JSON.stringify(settings));
+};
+
+// ---------- Grafo de audio ----------
+
+const ctx = new AudioContext({ latencyHint: 'interactive' });
+const monitorGain = ctx.createGain();
+const friendGain = ctx.createGain();
+const outputBus = ctx.createGain();
+outputBus.gain.value = 0; // a 0 hasta tener una salida sin bucle
+const inputAnalyser = ctx.createAnalyser();
+const friendAnalyser = ctx.createAnalyser();
+monitorGain.connect(outputBus);
+friendGain.connect(outputBus);
+outputBus.connect(ctx.destination);
+
+let inputStream = null;
+let inputSource = null;
+let inputId = '';
+let friendSource = null;
+let devices = [];
+let muteSend = false;
+let muteFriend = false;
+
+let peer = null;
+let link = null; // canal de datos con el amigo
+let call = null; // audio con el amigo
+let hosting = false;
+let lastStats = null;
+let friendName = '';
+
+const gainFor = (value) => (value / 100) ** 2;
+
+function applyGains() {
+  friendGain.gain.value = muteFriend ? 0 : gainFor(Number($('friend').value));
+  monitorGain.gain.value = gainFor(Number($('monitor').value));
+}
+
+function setChip(chip, pressed, onIcon, onText, offIcon, offText) {
+  chip.setAttribute('aria-pressed', String(pressed));
+  chip.querySelector('use').setAttribute('href', `#${pressed ? onIcon : offIcon}`);
+  chip.querySelector('span').textContent = pressed ? onText : offText;
+}
+
+function applyMuteSend() {
+  const track = inputStream?.getAudioTracks()[0];
+  if (track) track.enabled = !muteSend;
+  setChip($('muteMe'), muteSend, 'i-mic-off', 'Silenciado', 'i-mic', 'Silenciarme');
+}
+
+function refreshControls() {
+  const ready = Boolean(inputStream);
+  $('create').disabled = !ready;
+  $('join').disabled = !ready || B2BLib.normalizeCode($('joinCode').value).length !== B2BLib.CODE_LENGTH;
+}
+
+async function openInput(deviceId) {
+  const stream = deviceId
+    ? await navigator.mediaDevices.getUserMedia({
+        audio: {
+          deviceId: { exact: deviceId },
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+          channelCount: 2,
+        },
+      })
+    : null;
+
+  inputSource?.disconnect();
+  inputStream?.getTracks().forEach((t) => t.stop());
+  inputStream = stream;
+  inputSource = null;
+  inputId = deviceId;
+
+  if (stream) {
+    inputSource = ctx.createMediaStreamSource(stream);
+    inputSource.connect(inputAnalyser);
+    inputSource.connect(monitorGain);
+    applyMuteSend();
+    const sender = call?.peerConnection?.getSenders().find((s) => s.track?.kind === 'audio');
+    await sender?.replaceTrack(stream.getAudioTracks()[0]);
+  }
+  refreshControls();
+}
+
+async function setOutput(deviceId) {
+  const device = devices.find((d) => d.kind === 'audiooutput' && d.deviceId === deviceId);
+  const loops = Boolean(device) && B2BLib.isLoopRisk(device.label);
+  outputBus.gain.value = 0;
+
+  let hint = '';
+  if (!device) {
+    hint = 'Elige por dónde quieres oír a tu amigo.';
+  } else if (loops) {
+    hint = 'Salida silenciada: por el cable virtual, lo que oyes volvería a tu amigo. Elige la mesa o los altavoces.';
+  } else {
+    try {
+      await ctx.setSinkId(deviceId === 'default' ? '' : deviceId);
+      outputBus.gain.value = 1;
+      if (isWindows && /flx4/i.test(device.label)) {
+        hint = 'Si Rekordbox está usando la FLX4, no sonará por aquí. Elige la salida del PC.';
+      }
+    } catch {
+      hint = 'No se puede usar esta salida: puede que Rekordbox la tenga ocupada. Elige otra.';
+    }
+  }
+  $('outputHint').textContent = hint;
+  $('outputHint').classList.toggle('warn', Boolean(hint));
+}
+
+function fillSelect(select, list, selectedId, placeholder) {
+  select.replaceChildren();
+  select.add(new Option(placeholder, ''));
+  for (const d of list) select.add(new Option(d.label || 'Dispositivo sin nombre', d.deviceId));
+  select.value = list.some((d) => d.deviceId === selectedId) ? selectedId : '';
+  select.dispatchEvent(new Event('b2b-sync'));
+}
+
+// Recupera la elección anterior por nombre; si no, propone la recomendada.
+function preferred(kind, savedLabel, fallback) {
+  return (devices.find((d) => d.kind === kind && d.label === savedLabel) || fallback(devices))?.deviceId || '';
+}
+
+async function changeInput(deviceId) {
+  const label = devices.find((d) => d.kind === 'audioinput' && d.deviceId === deviceId)?.label || '';
+  let hint = '';
+  try {
+    await openInput(deviceId);
+    if (!deviceId) hint = 'Elige el cable virtual: BlackHole en Mac, CABLE Output en Windows.';
+    else if (!B2BLib.isVirtualCable(label)) hint = 'Esto no parece un cable virtual: enviarías el micrófono, no Rekordbox.';
+  } catch (err) {
+    await openInput('');
+    hint = `No se puede abrir esta entrada (${err.name}).`;
+  }
+  $('inputHint').textContent = hint;
+  $('inputHint').classList.toggle('warn', Boolean(hint));
+}
+
+async function refreshDevices() {
+  devices = await navigator.mediaDevices.enumerateDevices();
+  const inputs = devices.filter((d) => d.kind === 'audioinput');
+  const outputs = devices.filter((d) => d.kind === 'audiooutput');
+
+  const wantedInput = preferred('audioinput', settings.input, B2BLib.defaultInput);
+  const wantedOutput = preferred('audiooutput', settings.output, (all) => B2BLib.defaultOutput(all, isWindows));
+  fillSelect($('input'), inputs, wantedInput, 'Elige el cable virtual…');
+  fillSelect($('output'), outputs, wantedOutput, 'Elige una salida…');
+
+  // Reabrir la entrada corta el audio un instante: solo si ha cambiado o se ha perdido.
+  const alive = inputStream?.getAudioTracks()[0].readyState === 'live';
+  if ($('input').value !== inputId || !alive) await changeInput($('input').value);
+  await setOutput($('output').value);
+}
+
+// ---------- Personas ----------
+
+const clean = (text, max) => String(text ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max);
+const myName = () => clean(pref('name'), 24) || 'Tú';
+const friendDisplay = () => friendName || 'Tu amigo';
+const initialOf = (name) => (name.match(/[\p{L}\p{N}]/u)?.[0] || '?').toUpperCase();
+
+function renderPeople() {
+  $('myName').textContent = myName();
+  $('meInitial').textContent = initialOf(myName());
+  const present = call?.peerConnection?.connectionState === 'connected';
+  $('friendName').textContent = friendDisplay();
+  $('friendLabel').textContent = friendDisplay();
+  $('friendInitial').textContent = !present ? '?' : friendName ? initialOf(friendName) : '♪';
+  $('friendOrb').dataset.present = String(present);
+  $('muteFriend').disabled = !present;
+  const chatReady = Boolean(link?.open);
+  $('chatInput').disabled = !chatReady;
+  $('chatForm').querySelector('button').disabled = !chatReady;
+}
+
+// ---------- Sala y conexión ----------
+
+const sdpTransform = (sdp) => B2BLib.tuneOpus(sdp);
+const notify = (text, kind) => B2BUI.toast(text, { kind, duration: kind === 'error' ? 9000 : 5000 });
+
+function setStatus(state, text) {
+  $('status').dataset.state = state;
+  $('statusText').textContent = text;
+  document.body.dataset.state = state;
+  $('link').dataset.state = state;
+  if (state !== 'connected') {
+    $('linkText').textContent = state === 'waiting' ? text : 'Sin conexión';
+    $('quality').dataset.level = '0';
+  }
+}
+
+function renderCode(code) {
+  $('roomCode').replaceChildren(...[...code].map((char, i) => {
+    const span = document.createElement('span');
+    span.textContent = char;
+    span.style.animationDelay = `${i * 45}ms`;
+    return span;
+  }));
+}
+
+function showRoom(code) {
+  if (code) renderCode(code);
+  else $('roomCode').replaceChildren();
+  $('lobbyView').classList.toggle('active', !code);
+  $('lobbyView').inert = Boolean(code);
+  $('roomView').classList.toggle('active', Boolean(code));
+  $('roomView').inert = !code;
+}
+
+function newPeer(id) {
+  const p = id ? new Peer(id, PEER_OPTIONS) : new Peer(PEER_OPTIONS);
+  p.on('disconnected', () => {
+    // Se ha caído el servidor de salas; el audio ya conectado sigue funcionando.
+    setTimeout(() => { if (peer === p && !p.destroyed) p.reconnect(); }, 2000);
+  });
+  p.on('error', (err) => {
+    if (peer !== p) return undefined;
+    if (err.type === 'unavailable-id' && hosting) return createRoom();
+    if (err.type === 'peer-unavailable') {
+      leave();
+      return notify('No hay ninguna sala abierta con ese código.', 'error');
+    }
+    if (!call) {
+      leave();
+      return notify(`No se ha podido conectar (${err.type}). Revisa internet e inténtalo otra vez.`, 'error');
+    }
+    return undefined;
+  });
+  return p;
+}
+
+function createRoom() {
+  leave();
+  hosting = true;
+  const code = B2BLib.makeRoomCode(crypto.getRandomValues(new Uint8Array(B2BLib.CODE_LENGTH)));
+  setStatus('waiting', 'Creando sala…');
+  peer = newPeer(ROOM_PREFIX + code);
+  peer.on('open', () => {
+    showRoom(code);
+    if (!call) setStatus('waiting', 'Esperando a tu amigo');
+  });
+  // Solo se admite a una persona.
+  peer.on('connection', (conn) => {
+    if (link) return conn.on('open', () => conn.close());
+    return useLink(conn);
+  });
+  peer.on('call', (incoming) => {
+    if (incoming.peer !== link?.peer || call) return incoming.close();
+    incoming.answer(inputStream, { sdpTransform });
+    return useCall(incoming);
+  });
+}
+
+function joinRoom(code) {
+  leave();
+  hosting = false;
+  showRoom(code);
+  setStatus('waiting', 'Conectando…');
+  peer = newPeer();
+  peer.on('open', () => {
+    if (link) return;
+    const conn = peer.connect(ROOM_PREFIX + code, { reliable: true });
+    useLink(conn);
+    conn.on('open', () => useCall(peer.call(conn.peer, inputStream, { sdpTransform })));
+  });
+}
+
+function sendLink(message) {
+  if (link?.open) link.send(message);
+}
+
+function useLink(conn) {
+  link = conn;
+  const hello = () => {
+    conn.send({ t: 'hello', name: clean(pref('name'), 24) });
+    renderPeople();
+  };
+  if (conn.open) hello(); else conn.on('open', hello);
+  conn.on('data', handleData);
+  conn.on('close', () => { if (link === conn) friendLeft(); });
+}
+
+function handleData(data) {
+  if (!data || typeof data !== 'object') return;
+  if (data.t === 'hello') {
+    friendName = clean(data.name, 24);
+    renderPeople();
+  } else if (data.t === 'chat') {
+    const text = clean(data.text, 500);
+    if (text) addMessage('them', text);
+  }
+}
+
+function useCall(next) {
+  call = next;
+  let announced = false;
+  next.on('stream', (stream) => {
+    if (call !== next) return;
+    // Chromium solo entrega audio remoto a Web Audio si además hay un <audio> con él.
+    $('remoteAudio').srcObject = stream;
+    friendSource?.disconnect();
+    friendSource = ctx.createMediaStreamSource(stream);
+    friendSource.connect(friendAnalyser);
+    friendSource.connect(friendGain);
+    ctx.resume();
+  });
+  next.on('close', () => { if (call === next) friendLeft(); });
+
+  const pc = next.peerConnection;
+  pc.addEventListener('connectionstatechange', async () => {
+    if (call !== next) return;
+    if (pc.connectionState === 'connected') {
+      setStatus('connected', 'Conectados');
+      $('linkText').textContent = 'Conectados';
+      renderPeople();
+      await tuneSender(pc);
+      applyBuffer();
+      if (!announced) {
+        announced = true;
+        if (pref('chime')) playChime();
+        notify(`${friendDisplay()} está conectado.`, 'ok');
+      }
+    } else if (pc.connectionState === 'disconnected') {
+      setStatus('waiting', 'Conexión inestable…');
+    } else if (pc.connectionState === 'failed') {
+      friendLeft();
+      notify('Se ha perdido la conexión con tu amigo.', 'error');
+    }
+  });
+}
+
+async function tuneSender(pc = call?.peerConnection) {
+  const sender = pc?.getSenders().find((s) => s.track?.kind === 'audio');
+  if (!sender) return;
+  const parameters = sender.getParameters();
+  if (!parameters.encodings?.length) return;
+  parameters.encodings[0].maxBitrate = QUALITY_BITRATE[pref('quality')] || QUALITY_BITRATE.alta;
+  parameters.encodings[0].priority = 'high';
+  parameters.encodings[0].networkPriority = 'high';
+  await sender.setParameters(parameters);
+}
+
+function dropFriend() {
+  const [oldCall, oldLink] = [call, link];
+  call = null;
+  link = null;
+  friendName = '';
+  oldCall?.close();
+  oldLink?.close();
+  friendSource?.disconnect();
+  friendSource = null;
+  $('remoteAudio').srcObject = null;
+  lastStats = null;
+  muteFriend = false;
+  setChip($('muteFriend'), false, 'i-vol-off', 'Silenciado', 'i-vol', 'Silenciar');
+  applyGains();
+  for (const id of ['delay', 'ping', 'bufferNow', 'glitches']) $(id).textContent = '–';
+  renderPeople();
+}
+
+function leave() {
+  const old = peer;
+  peer = null;
+  dropFriend();
+  old?.destroy();
+  showRoom('');
+  setStatus('idle', 'Sin conectar');
+}
+
+function friendLeft() {
+  if (!hosting) {
+    leave();
+    notify('Tu amigo ha cerrado la sala.', 'info');
+    return;
+  }
+  const name = friendDisplay();
+  dropFriend();
+  setStatus('waiting', 'Esperando a tu amigo');
+  notify(`${name} se ha ido de la sala.`, 'info');
+}
+
+// ---------- Retraso, calidad y búfer ----------
+
+function applyBuffer() {
+  const ms = Number($('buffer').value);
+  for (const receiver of call?.peerConnection?.getReceivers() || []) {
+    // 0 = automático (lo decide la conexión).
+    receiver.jitterBufferTarget = ms || null;
+  }
+}
+
+function qualityOf(pingMs, lossPercent) {
+  if (lossPercent > 5 || pingMs > 250) return [1, 'Conexión mala'];
+  if (lossPercent > 2 || pingMs > 150) return [2, 'Conexión justa'];
+  if (lossPercent > 0.5 || pingMs > 80) return [3, 'Conexión buena'];
+  return [4, 'Conexión excelente'];
+}
+
+async function updateStats() {
+  const pc = call?.peerConnection;
+  if (!pc || pc.connectionState !== 'connected') return;
+  let inbound;
+  let pair;
+  const report = await pc.getStats();
+  for (const item of report.values()) {
+    if (item.type === 'inbound-rtp' && item.kind === 'audio') inbound = item;
+    if (item.type === 'transport') pair = report.get(item.selectedCandidatePairId);
+  }
+  if (!inbound || call?.peerConnection !== pc) return;
+
+  const now = {
+    delay: inbound.jitterBufferDelay || 0,
+    count: inbound.jitterBufferEmittedCount || 0,
+    concealed: (inbound.concealedSamples || 0) - (inbound.silentConcealedSamples || 0),
+    total: inbound.totalSamplesReceived || 0,
+  };
+  if (lastStats && now.count > lastStats.count) {
+    const bufferMs = ((now.delay - lastStats.delay) / (now.count - lastStats.count)) * 1000;
+    const pingMs = (pair?.currentRoundTripTime || 0) * 1000;
+    const outputMs = (ctx.outputLatency || 0) * 1000;
+    const lost = Math.max(0, now.concealed - lastStats.concealed);
+    const total = now.total - lastStats.total;
+    const lossPercent = total > 0 ? (lost / total) * 100 : 0;
+
+    $('bufferNow').textContent = `${Math.round(bufferMs)} ms`;
+    $('ping').textContent = `${Math.round(pingMs)} ms`;
+    // Medio ping + búfer + un paquete de 10 ms + la tarjeta de sonido.
+    $('delay').textContent = `${Math.round(pingMs / 2 + bufferMs + 10 + outputMs)} ms`;
+    $('glitches').textContent = total > 0 ? `${lossPercent.toFixed(1)} %` : '–';
+    const [level, text] = qualityOf(pingMs, lossPercent);
+    $('quality').dataset.level = String(level);
+    $('linkText').textContent = text;
+  }
+  lastStats = now;
+}
+
+// ---------- Sonido de aviso ----------
+
+function playChime() {
+  const start = ctx.currentTime;
+  [659.25, 880].forEach((frequency, i) => {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.value = frequency;
+    gain.gain.setValueAtTime(0.0001, start + i * 0.14);
+    gain.gain.exponentialRampToValueAtTime(0.16, start + i * 0.14 + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + i * 0.14 + 0.55);
+    osc.connect(gain).connect(outputBus);
+    osc.start(start + i * 0.14);
+    osc.stop(start + i * 0.14 + 0.6);
+  });
+}
+
+// ---------- Chat ----------
+
+const chatPanel = B2BUI.createPanel($('chat'), {
+  modal: false,
+  onOpen: () => {
+    $('chatBtn').setAttribute('aria-expanded', 'true');
+    $('chatBadge').hidden = true;
+    $('chatBadge').textContent = '0';
+    $('chatInput').focus();
+  },
+  onClose: () => $('chatBtn').setAttribute('aria-expanded', 'false'),
+});
+
+function addMessage(from, text) {
+  const li = document.createElement('li');
+  li.className = from;
+  const who = document.createElement('b');
+  who.textContent = from === 'me' ? myName() : friendDisplay();
+  const body = document.createElement('p');
+  body.textContent = text;
+  li.append(who, body);
+  $('chatLog').append(li);
+  $('chatLog').scrollTop = $('chatLog').scrollHeight;
+  if (from === 'them' && !chatPanel.isOpen()) {
+    $('chatBadge').hidden = false;
+    $('chatBadge').textContent = String(Math.min(99, Number($('chatBadge').textContent) + 1));
+  }
+}
+
+$('chatForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const text = clean($('chatInput').value, 500);
+  if (!text || !link?.open) return;
+  sendLink({ t: 'chat', text });
+  addMessage('me', text);
+  $('chatInput').value = '';
+});
+
+// ---------- Ajustes ----------
+
+const settingsPanel = B2BUI.createPanel($('settings'), {
+  modal: true,
+  onOpen: () => $('settingsBtn').setAttribute('aria-expanded', 'true'),
+  onClose: () => $('settingsBtn').setAttribute('aria-expanded', 'false'),
+});
+
+$('settingsBtn').addEventListener('click', () => (settingsPanel.isOpen() ? settingsPanel.close() : settingsPanel.open($('settingsBtn'))));
+$('chatBtn').addEventListener('click', () => (chatPanel.isOpen() ? chatPanel.close() : chatPanel.open($('chatBtn'))));
+
+let nameTimer;
+$('name').value = pref('name');
+$('name').addEventListener('input', () => {
+  save('name', clean($('name').value, 24));
+  renderPeople();
+  clearTimeout(nameTimer);
+  nameTimer = setTimeout(() => sendLink({ t: 'hello', name: pref('name') }), 300);
+});
+
+for (const key of ['chime', 'onTop', 'updates']) {
+  $(key).checked = Boolean(pref(key));
+  $(key).addEventListener('change', () => {
+    save(key, $(key).checked);
+    if (key === 'onTop') bridge?.setAlwaysOnTop($(key).checked);
+  });
+}
+if (!bridge) $('onTopRow').hidden = true;
+
+const qualityControl = B2BUI.segmented($('quality-seg'), (value) => { save('quality', value); tuneSender(); });
+qualityControl.set(pref('quality'));
+
+async function checkUpdate({ quiet }) {
+  if (!bridge) return;
+  const result = await bridge.checkUpdate();
+  $('versionText').textContent = `Versión ${result.current}`;
+  if (result.newer) {
+    B2BUI.toast(`Hay una versión nueva: ${result.latest}.`, {
+      kind: 'ok',
+      duration: 0,
+      action: { label: 'Descargar', run: () => bridge.openExternal(result.url) },
+    });
+  } else if (!quiet) {
+    let text = 'Tienes la última versión.';
+    if (result.unavailable || result.none) text = 'Todavía no hay versiones publicadas.';
+    if (result.error) text = 'No se ha podido comprobar. Revisa internet.';
+    notify(text, result.error ? 'error' : 'info');
+  }
+}
+$('checkUpdate').addEventListener('click', () => checkUpdate({ quiet: false }));
+
+let resetTimer;
+$('reset').addEventListener('click', () => {
+  if (!$('reset').classList.contains('confirm')) {
+    $('reset').classList.add('confirm');
+    $('reset').textContent = '¿Seguro? Pulsa otra vez';
+    resetTimer = setTimeout(() => {
+      $('reset').classList.remove('confirm');
+      $('reset').textContent = 'Restablecer ajustes';
+    }, 3500);
+    return;
+  }
+  clearTimeout(resetTimer);
+  leave();
+  localStorage.removeItem('b2b');
+  location.reload();
+});
+
+// ---------- Controles principales ----------
+
+function bindSlider(id, apply, format) {
+  const input = $(id);
+  if (settings[id] !== undefined) input.value = settings[id];
+  const fill = B2BUI.paintRange(input);
+  const update = () => {
+    $(`${id}Value`).textContent = format(Number(input.value));
+    apply();
+  };
+  input.addEventListener('input', () => { update(); save(id, Number(input.value)); });
+  fill();
+  update();
+}
+
+bindSlider('friend', applyGains, (v) => `${v} %`);
+bindSlider('monitor', applyGains, (v) => `${v} %`);
+bindSlider('buffer', applyBuffer, (v) => (v ? `${v} ms` : 'Auto'));
+
+B2BUI.enhanceSelect($('input'));
+B2BUI.enhanceSelect($('output'));
+
+$('input').addEventListener('change', async (e) => {
+  await changeInput(e.target.value);
+  save('input', e.target.value ? e.target.selectedOptions[0].text : '');
+});
+$('output').addEventListener('change', async (e) => {
+  await setOutput(e.target.value);
+  save('output', e.target.value ? e.target.selectedOptions[0].text : '');
+  ctx.resume();
+});
+
+$('beep').addEventListener('click', () => {
+  ctx.resume();
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.frequency.value = 660;
+  gain.gain.setValueAtTime(0.15, ctx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.5);
+  osc.connect(gain).connect(outputBus);
+  osc.start();
+  osc.stop(ctx.currentTime + 0.5);
+});
+
+$('muteMe').addEventListener('click', () => { muteSend = !muteSend; applyMuteSend(); });
+$('muteFriend').addEventListener('click', () => {
+  muteFriend = !muteFriend;
+  setChip($('muteFriend'), muteFriend, 'i-vol-off', 'Silenciado', 'i-vol', 'Silenciar');
+  applyGains();
+});
+
+$('create').addEventListener('click', () => { ctx.resume(); createRoom(); });
+$('join').addEventListener('click', () => { ctx.resume(); joinRoom(B2BLib.normalizeCode($('joinCode').value)); });
+$('joinCode').addEventListener('input', refreshControls);
+$('joinCode').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !$('join').disabled) $('join').click(); });
+$('leave').addEventListener('click', leave);
+
+let copyTimer;
+$('copy').addEventListener('click', async () => {
+  await navigator.clipboard.writeText($('roomCode').textContent);
+  $('copy').classList.add('done');
+  $('copy').querySelector('use').setAttribute('href', '#i-check');
+  $('copy').querySelector('span').textContent = 'Copiado';
+  clearTimeout(copyTimer);
+  copyTimer = setTimeout(() => {
+    $('copy').classList.remove('done');
+    $('copy').querySelector('use').setAttribute('href', '#i-copy');
+    $('copy').querySelector('span').textContent = 'Copiar';
+  }, 1600);
+});
+window.addEventListener('beforeunload', () => peer?.destroy());
+
+// ---------- Medidores ----------
+
+const buffers = new Map();
+function level(analyser) {
+  if (!buffers.has(analyser)) buffers.set(analyser, new Float32Array(analyser.fftSize));
+  const data = buffers.get(analyser);
+  analyser.getFloatTimeDomainData(data);
+  let peak = 0;
+  for (const v of data) peak = Math.max(peak, Math.abs(v));
+  if (peak === 0) return 0;
+  return Math.max(0, Math.min(1, 1 + (20 * Math.log10(peak)) / 48)); // de -48 a 0 dB
+}
+
+let myLevel = 0;
+let friendLevel = 0;
+setInterval(() => {
+  const mine = level(inputAnalyser);
+  const theirs = level(friendAnalyser);
+  myLevel = Math.max(mine, myLevel * 0.82);
+  friendLevel = Math.max(theirs, friendLevel * 0.82);
+  $('inputMeter').style.width = `${mine * 100}%`;
+  $('friendMeter').style.width = `${theirs * 100}%`;
+  $('meOrb').style.setProperty('--level', muteSend ? '0' : myLevel.toFixed(3));
+  $('friendOrb').style.setProperty('--level', muteFriend ? '0' : friendLevel.toFixed(3));
+}, 50);
+setInterval(updateStats, 1000);
+
+// ---------- Arranque ----------
+
+async function start() {
+  refreshControls();
+  renderPeople();
+  showRoom('');
+  try {
+    // Sin permiso, el sistema no da los nombres de los dispositivos.
+    const probe = await navigator.mediaDevices.getUserMedia({ audio: true });
+    probe.getTracks().forEach((t) => t.stop());
+  } catch {
+    B2BUI.toast('B2B DJ no tiene permiso para leer el audio. Actívalo en los ajustes de privacidad (Micrófono) y vuelve a abrir la app.', { kind: 'error', duration: 0 });
+  }
+  await refreshDevices();
+  navigator.mediaDevices.addEventListener('devicechange', refreshDevices);
+}
+
+async function boot() {
+  B2BUI.mountLogos();
+  bridge?.getVersion().then((v) => { $('versionText').textContent = `Versión ${v}`; });
+  if (pref('onTop')) bridge?.setAlwaysOnTop(true);
+  const splashDone = B2BUI.splash({ skip: params.get('splash') === '0' });
+  const started = start();
+  await splashDone;
+  document.body.classList.replace('booting', 'ready');
+  await started;
+  if (pref('updates')) checkUpdate({ quiet: true });
+}
+
+boot();

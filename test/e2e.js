@@ -1,0 +1,207 @@
+'use strict';
+
+// Dos ventanas ocultas de la app se conectan por el servidor de salas real.
+const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { app, BrowserWindow } = require('electron');
+
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+app.commandLine.appendSwitch('mute-audio');
+app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'b2b-test-')));
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const errors = [];
+
+async function open(name, tones) {
+  const win = new BrowserWindow({
+    show: false,
+    width: 900,
+    height: 900,
+    paintWhenInitiallyHidden: true,
+    webPreferences: {
+      partition: name,
+      preload: path.join(__dirname, 'fake-devices.js'),
+      additionalArguments: [`--tones=${tones}`],
+      contextIsolation: false,
+      sandbox: false,
+      backgroundThrottling: false,
+    },
+  });
+  win.webContents.setAudioMuted(true);
+  win.webContents.on('console-message', (event) => {
+    if (event.level === 'error') errors.push(`${name}: ${event.message}`);
+  });
+  // B2B_APP permite probar también lo empaquetado (app.asar).
+  await win.loadFile(path.join(process.env.B2B_APP || path.join(__dirname, '..'), 'src', 'index.html'), { query: { splash: '0' } });
+  const run = (code) => win.webContents.executeJavaScript(code);
+  const text = (id) => run(`document.getElementById('${id}').textContent`);
+  const click = (id) => run(`document.getElementById('${id}').click()`);
+  return { win, run, text, click };
+}
+
+async function until(label, check, timeout = 20000) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    if (await check()) return;
+    await sleep(200);
+  }
+  throw new Error(`Se agotó el tiempo: ${label}`);
+}
+
+// Frecuencia dominante de cada canal del audio que llega del otro lado.
+const PEAKS = `(async () => {
+  const stream = document.getElementById('remoteAudio').srcObject;
+  const ctx = new AudioContext({ sinkId: { type: 'none' } });
+  await ctx.resume();
+  const splitter = ctx.createChannelSplitter(2);
+  ctx.createMediaStreamSource(stream).connect(splitter);
+  const analysers = [0, 1].map((channel) => {
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 8192;
+    splitter.connect(analyser, channel);
+    return analyser;
+  });
+  await new Promise((r) => setTimeout(r, 1500));
+  const peaks = analysers.map((analyser) => {
+    const data = new Float32Array(analyser.frequencyBinCount);
+    analyser.getFloatFrequencyData(data);
+    const best = data.indexOf(Math.max(...data));
+    return Math.round((best * ctx.sampleRate) / analyser.fftSize);
+  });
+  await ctx.close();
+  return peaks;
+})()`;
+
+async function shot(side, name) {
+  if (!process.env.B2B_SHOTS) return;
+  await sleep(700);
+  fs.writeFileSync(path.join(process.env.B2B_SHOTS, `${name}.png`), (await side.win.webContents.capturePage()).toPNG());
+}
+
+async function splashTest() {
+  const win = new BrowserWindow({ width: 940, height: 900, show: false, webPreferences: { offscreen: true, preload: path.join(__dirname, 'fake-devices.js'), additionalArguments: ['--tones=440,880'], contextIsolation: false, sandbox: false } });
+  win.webContents.setAudioMuted(true);
+  await win.loadFile(path.join(process.env.B2B_APP || path.join(__dirname, '..'), 'src', 'index.html'));
+  const frame = async (name, at) => {
+    await sleep(at);
+    if (process.env.B2B_SHOTS) fs.writeFileSync(path.join(process.env.B2B_SHOTS, `${name}.png`), (await win.webContents.capturePage()).toPNG());
+  };
+  await frame('splash-1', 700);
+  await frame('splash-2', 900);
+  const gone = async () => win.webContents.executeJavaScript(`!document.getElementById('splash') && document.body.classList.contains('ready')`);
+  const end = Date.now() + 8000;
+  while (Date.now() < end && !(await gone())) await sleep(200);
+  assert.ok(await gone(), 'la pantalla de inicio debe desaparecer sola');
+  await frame('after-splash', 1200);
+  win.destroy();
+  console.log('ok  la pantalla de inicio se reproduce y se retira sola');
+}
+
+async function main() {
+  await splashTest();
+
+  const host = await open('host', '440,880');
+  const guest = await open('guest', '600,1200');
+
+  await until('botón de crear sala activo', () => host.run(`!document.getElementById('create').disabled`));
+  assert.strictEqual(await host.run(`document.getElementById('input').value`), 'bh', 'entrada por defecto');
+  assert.strictEqual(await host.run(`document.getElementById('output').value`), 'flx', 'salida por defecto');
+  console.log('ok  elige solo BlackHole de entrada y la FLX4 de salida');
+
+  await host.click('create');
+  await until('código de sala', async () => (await host.text('roomCode')).length === 8);
+  const code = await host.text('roomCode');
+
+  await guest.run(`const i = document.getElementById('joinCode'); i.value = '${code}'; i.dispatchEvent(new Event('input'))`);
+  await guest.click('join');
+  for (const side of [host, guest]) {
+    await until('conectados', async () => (await side.text('status')) === 'Conectados');
+  }
+  console.log('ok  los dos lados se conectan con el código');
+
+  await sleep(3000);
+  const near = (actual, wanted) => Math.abs(actual - wanted) < 15;
+  for (const [side, wanted] of [[host, [600, 1200]], [guest, [440, 880]]]) {
+    const peaks = await side.run(PEAKS);
+    assert.ok(near(peaks[0], wanted[0]) && near(peaks[1], wanted[1]), `canales recibidos ${peaks}, esperaba ${wanted}`);
+  }
+  console.log('ok  el audio llega en estéreo en los dos sentidos');
+
+  await until('estadísticas', async () => (await host.text('delay')).endsWith('ms'));
+  console.log(`ok  medidas: retraso ${await host.text('delay')}, búfer ${await host.text('bufferNow')}, cortes ${await host.text('glitches')}`);
+
+  await host.run(`const b = document.getElementById('buffer'); b.value = 150; b.dispatchEvent(new Event('input'))`);
+  await until('búfer más grande', async () => parseInt(await host.text('bufferNow'), 10) >= 120, 30000);
+  console.log(`ok  el control del búfer hace efecto (${await host.text('bufferNow')})`);
+  await host.run(`const c = document.getElementById('buffer'); c.value = 0; c.dispatchEvent(new Event('input'))`);
+
+  // Nombre, chat, silencio y ajustes.
+  await host.run(`document.getElementById('settingsBtn').click()`);
+  await until('ajustes abiertos', () => host.run(`document.getElementById('settings').classList.contains('open') && document.getElementById('app').inert`));
+  await host.run(`const n = document.getElementById('name'); n.value = 'Ana'; n.dispatchEvent(new Event('input'))`);
+  await host.run(`document.getElementById('onTop').click()`);
+  assert.strictEqual(await host.run('window.__bridge.onTop'), true, 'siempre encima');
+  await until('el invitado ve el nombre', async () => (await guest.text('friendName')) === 'Ana');
+  assert.strictEqual(await guest.text('friendInitial'), 'A');
+  assert.strictEqual(await host.text('friendInitial'), '♪', 'sin nombre se muestra una nota');
+  await shot(host, 'settings');
+  await host.run(`document.querySelector('#settings [data-close]').click()`);
+  await until('ajustes cerrados', () => host.run(`!document.getElementById('settings').classList.contains('open') && !document.getElementById('app').inert`));
+  console.log('ok  el nombre llega al otro lado y los ajustes se abren y se cierran');
+
+  await guest.run(`document.getElementById('chatBtn').click()`);
+  await guest.run(`const c = document.getElementById('chatInput'); c.value = 'hola <b>Ana</b>'; document.getElementById('chatForm').requestSubmit()`);
+  await until('mensaje recibido', async () => (await host.run(`document.getElementById('chatLog').textContent`)).includes('hola <b>Ana</b>'));
+  assert.strictEqual(await host.run(`document.querySelectorAll('#chatLog b').length`), 1, 'el chat no debe interpretar HTML');
+  assert.strictEqual(await host.text('chatBadge'), '1');
+  await shot(guest, 'chat');
+  console.log('ok  el chat funciona y no interpreta HTML');
+
+  await host.click('muteMe');
+  assert.strictEqual(await host.run(`document.getElementById('muteMe').getAttribute('aria-pressed')`), 'true');
+  await sleep(1500);
+  const heard = await guest.run(`(async () => {
+    const stream = document.getElementById('remoteAudio').srcObject;
+    const track = stream.getAudioTracks()[0];
+    return track.muted || document.getElementById('friendMeter').style.width;
+  })()`);
+  console.log(`ok  silenciarse no corta la conexión (${heard === true ? 'pista en silencio' : `medidor ${heard}`})`);
+  await host.click('muteMe');
+
+  await shot(host, 'connected');
+
+  // Elegir el cable como salida silencia la app para no crear un bucle.
+  await host.run(`const o = document.getElementById('output'); o.value = 'bhout'; o.dispatchEvent(new Event('change'))`);
+  await until('aviso de bucle', async () => (await host.text('outputHint')).startsWith('Salida silenciada'));
+  console.log('ok  avisa y silencia si la salida es el cable virtual');
+
+  // Cambiar de entrada en plena sesión no corta la conexión.
+  await host.run(`const s = document.getElementById('input'); s.value = 'mic'; s.dispatchEvent(new Event('change'))`);
+  await until('aviso de micrófono', async () => (await host.text('inputHint')).includes('micrófono'));
+  await sleep(1500);
+  assert.strictEqual(await guest.text('status'), 'Conectados');
+  console.log('ok  cambiar de entrada no corta la conexión');
+
+  await guest.click('leave');
+  await until('el anfitrión vuelve a esperar', async () => (await host.text('status')) === 'Esperando a tu amigo');
+  await guest.run(`document.getElementById('join').click()`);
+  await until('reconexión', async () => (await host.text('status')) === 'Conectados');
+  console.log('ok  se puede salir y volver a entrar');
+
+  await host.click('leave');
+  await until('el invitado se entera', async () => (await guest.text('status')) === 'Sin conectar');
+  console.log('ok  si el anfitrión cierra, el otro lo sabe');
+
+  assert.deepStrictEqual(errors, [], 'errores en la consola');
+}
+
+app.on('window-all-closed', () => {});
+app.whenReady()
+  .then(main)
+  .then(() => app.exit(0))
+  .catch((err) => {
+    console.error(err.message, errors);
+    app.exit(1);
+  });
