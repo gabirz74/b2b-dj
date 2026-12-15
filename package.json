@@ -1,13 +1,13 @@
 {
   "name": "b2b-dj",
   "productName": "B2B DJ",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Back-to-back online entre dos DJs",
   "main": "src/main.js",
   "private": true,
   "scripts": {
     "start": "electron .",
-    "test": "node --test test/lib.test.js && electron test/e2e.js",
+    "test": "node --test test/lib.test.js test/dsp.test.js && electron test/e2e.js",
     "dist:mac": "electron-builder --mac --publish never && codesign --force --deep --sign - \"dist/mac-arm64/B2B DJ.app\"",
     "dist:win": "electron-builder --win --x64 --publish never"
   },

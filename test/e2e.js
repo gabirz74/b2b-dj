@@ -178,8 +178,76 @@ async function profileTest() {
   side.win.destroy();
 }
 
+// El minivisor con sus ventanas reales: se muestra según el modo, recibe datos y devuelve acciones.
+async function overlayTest() {
+  const { createOverlayController } = require('../src/overlay-controller.js');
+  const mainWin = new BrowserWindow({ show: false, webPreferences: { nodeIntegration: true, contextIsolation: false, sandbox: false } });
+  const helper = new BrowserWindow({ show: false, webPreferences: { nodeIntegration: true, contextIsolation: false, sandbox: false } });
+  await mainWin.loadURL('data:text/html,<body></body>');
+  await helper.loadURL('data:text/html,<body></body>');
+  await mainWin.webContents.executeJavaScript(`window.__actions = []; require('electron').ipcRenderer.on('b2b:overlay-action', (_e, a) => window.__actions.push(a.type)); 0`);
+  const invoke = (channel, ...args) => helper.webContents.executeJavaScript(`require('electron').ipcRenderer.invoke(${JSON.stringify(channel)}, ...${JSON.stringify(args)})`);
+
+  // La ventana principal de la prueba está oculta; este envoltorio dice si "está minimizada" cuando se le pide.
+  let minimized = false;
+  const stand = {
+    isDestroyed: () => false,
+    isMinimized: () => minimized,
+    isVisible: () => !minimized,
+    on: (...args) => mainWin.on(...args),
+    webContents: mainWin.webContents,
+  };
+  const controller = createOverlayController({ userDataDir: app.getPath('userData'), getMainWindow: () => stand });
+  controller.register();
+  controller.attachMain(stand);
+  const overlayWin = () => controller.window;
+  const visible = () => Boolean(overlayWin()) && !overlayWin().isDestroyed() && overlayWin().isVisible();
+  const dom = (code) => overlayWin().webContents.executeJavaScript(code);
+
+  await invoke('b2b:overlay-mode', 'never');
+  assert.strictEqual(visible(), false, 'nunca: no se ve');
+  await invoke('b2b:overlay-mode', 'auto');
+  assert.strictEqual(visible(), false, 'al minimizar: con la app a la vista no se ve');
+  minimized = true;
+  mainWin.emit('minimize');
+  await until('se muestra al minimizar', async () => visible(), 5000);
+  assert.strictEqual(overlayWin().isAlwaysOnTop(), true, 'siempre encima');
+
+  const state = { connected: true, me: { name: 'Marta', bpm: 126, key: '8A' }, friend: { name: '@lucia_dj', bpm: 128.4, key: '9A' }, relation: { level: 'good', text: 'Compatible (±1)' }, pitch: 1.9, syncOn: false, friendSync: false, delay: null };
+  await invoke('b2b:overlay-state', state);
+  await until('el minivisor recibe los datos', async () => (await dom(`document.getElementById('meBpm').textContent`)) === '126.0', 8000);
+  assert.strictEqual(await dom(`document.getElementById('friendKey').textContent`), '9A');
+  assert.match(await dom(`document.getElementById('detail').textContent`), /\+2\.4 BPM · tu pitch \+1\.9 %/);
+  assert.strictEqual(await dom(`document.getElementById('relation').textContent`), 'Compatible (±1)');
+  if (process.env.B2B_SHOTS) {
+    await sleep(500);
+    fs.writeFileSync(path.join(process.env.B2B_SHOTS, 'overlay.png'), (await overlayWin().webContents.capturePage()).toPNG());
+  }
+
+  await invoke('b2b:overlay-state', { ...state, syncOn: true, delay: 212 });
+  await until('muestra la sincronía', async () => (await dom(`document.getElementById('sync').textContent`)).includes('212 ms'), 5000);
+
+  await dom(`document.getElementById('sync').click()`);
+  await until('el botón de sincronía llega a la app', async () => (await mainWin.webContents.executeJavaScript('window.__actions')).includes('sync'), 5000);
+
+  await dom(`document.getElementById('close').click()`);
+  await until('se cierra', async () => !visible(), 5000);
+  mainWin.emit('minimize');
+  await until('vuelve al minimizar otra vez', async () => visible(), 5000);
+
+  await invoke('b2b:overlay-mode', 'never');
+  await until('modo nunca lo oculta', async () => !visible(), 5000);
+  await invoke('b2b:overlay-mode', 'always');
+  await until('modo siempre lo muestra', async () => visible(), 5000);
+  controller.destroy();
+  mainWin.destroy();
+  helper.destroy();
+  console.log('ok  el minivisor se muestra según el modo, recibe los datos y manda la sincronía a la app');
+}
+
 async function main() {
   await splashTest();
+  await overlayTest();
   await profileTest();
 
   const host = await open('host', '440,880');
@@ -234,6 +302,58 @@ async function main() {
     assert.ok(near(peaks[0], wanted[0]) && near(peaks[1], wanted[1]), `canales recibidos ${peaks}, esperaba ${wanted}`);
   }
   console.log('ok  el audio llega en estéreo en los dos sentidos');
+
+  // Ritmo y tonalidad: música sintética de 128 BPM en La menor por todo el camino (cable, red, Opus).
+  const chord = JSON.stringify(require('./synth.js').CHORDS.Am);
+  await host.run(`window.__fake.tonesOff(); window.__fake.beat(128, ${chord})`);
+  const near128 = (text) => /^12[78]\.\d$/.test(text);
+  await until('tempo propio', async () => near128(await host.text('bpmMe')), 60000);
+  await until('tempo de tu amigo', async () => near128(await guest.text('bpmFriend')), 60000);
+  await until('tonalidad propia', async () => (await host.text('keyMe')) !== '–', 60000);
+  await until('tonalidad de tu amigo', async () => (await guest.text('keyFriend')) !== '–', 60000);
+  assert.strictEqual(await host.text('keyMe'), '8A', 'La menor es 8A');
+  assert.strictEqual(await guest.text('keyFriend'), '8A', 'y el otro lado lo ve igual');
+  assert.match(await host.text('keyMeName'), /La menor/);
+  await until('el minivisor recibe lo mismo', async () => {
+    const overlay = await host.run('window.__bridge.overlay');
+    return Boolean(overlay) && overlay.me.bpm > 127 && overlay.me.bpm < 129 && overlay.me.key === '8A';
+  }, 5000);
+  console.log(`ok  detecta ${await host.text('bpmMe')} BPM y ${await host.text('keyMe')} (${await host.text('keyMeName')}) en su música, y el otro lado ve ${await guest.text('bpmFriend')} BPM y ${await guest.text('keyFriend')}`);
+
+  await guest.run(`document.getElementById('rhythmCard').scrollIntoView()`);
+  await shot(guest, 'rhythm');
+  await guest.run(`window.scrollTo(0, 0)`);
+
+  // Corregir el doble o la mitad.
+  await guest.run(`document.querySelector('[data-who="friend"][data-op="half"]').click()`);
+  assert.match(await guest.text('bpmFriend'), /^6[34]\.\d$/);
+  assert.strictEqual(await guest.text('factorFriend'), '÷2');
+  await guest.run(`document.querySelector('[data-who="friend"][data-op="double"]').click()`);
+  assert.ok(near128(await guest.text('bpmFriend')) && (await guest.text('factorFriend')) === '');
+  console.log('ok  los botones ÷2 y ×2 corrigen el tempo');
+
+  // Sincronía: tu música se retrasa lo que tarda la ida y la vuelta.
+  await until('retraso de los dos lados', async () => (await host.text('roundTrip')).endsWith('ms'), 20000);
+  assert.strictEqual(await host.text('syncDelay'), 'Desactivado');
+  await host.click('syncBtn');
+  assert.strictEqual(await host.run(`document.getElementById('syncBtn').getAttribute('aria-pressed')`), 'true');
+  const ms = (text) => parseInt(text, 10);
+  await until('retraso aplicado', async () => (await host.text('syncDelay')).endsWith('ms'));
+  const roundTrip = ms(await host.text('roundTrip'));
+  assert.ok(Math.abs(ms(await host.text('syncDelay')) - roundTrip) <= 3, `retraso ${await host.text('syncDelay')} frente a ida y vuelta ${roundTrip} ms`);
+  assert.match(await host.text('syncWarning'), /monitor/i, 'avisa si el monitor está a cero');
+  await host.run(`{ const t = document.getElementById('syncTune'); t.value = 50; t.dispatchEvent(new Event('input')); }`);
+  await until('ajuste fino', async () => Math.abs(ms(await host.text('syncDelay')) - (ms(await host.text('roundTrip')) + 50)) <= 3);
+  await host.run(`document.querySelector('.sync').scrollIntoView()`);
+  await shot(host, 'sync');
+  await host.run(`window.scrollTo(0, 0)`);
+  await until('el otro lado se entera', async () => /sincronizando/i.test(await guest.text('syncWarning')), 10000);
+  await until('el minivisor refleja la sincronía', async () => (await host.run('window.__bridge.overlay')).syncOn === true, 5000);
+  await host.run(`window.__bridge.overlayAction({ type: 'sync' })`);
+  assert.strictEqual(await host.run(`document.getElementById('syncBtn').getAttribute('aria-pressed')`), 'false', 'el minivisor también activa y desactiva');
+  await host.run(`{ const t = document.getElementById('syncTune'); t.value = 0; t.dispatchEvent(new Event('input')); }`);
+  assert.strictEqual(await host.text('syncDelay'), 'Desactivado');
+  console.log(`ok  la sincronía retrasa tu música ${roundTrip} ms (ida y vuelta), con ajuste fino, aviso al otro lado y control desde el minivisor`);
 
   await until('estadísticas', async () => (await host.text('delay')).endsWith('ms'));
   console.log(`ok  medidas: retraso ${await host.text('delay')}, búfer ${await host.text('bufferNow')}, cortes ${await host.text('glitches')}`);

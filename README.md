@@ -2,7 +2,7 @@
 
 Back-to-back online entre dos DJs. Cada uno pincha con su Rekordbox y la app envía el audio al otro, directo entre los dos ordenadores.
 
-## Qué hace (versión 0.5)
+## Qué hace (versión 0.6)
 
 - Sala con código de 8 caracteres; entran dos personas.
 - Audio en estéreo con Opus, sin procesar (sin cancelación de eco ni compresión de voz).
@@ -12,8 +12,10 @@ Back-to-back online entre dos DJs. Cada uno pincha con su Rekordbox y la app env
 - Chat, silenciarte o silenciar a tu amigo y sonido al conectar.
 - Calidad del audio (alta, normal o ahorro) y ventana siempre encima.
 - Aviso de versiones nuevas.
+- BPM y tonalidad de las dos músicas, comparación para mezclar y minivisor flotante.
+- Sincronía: oír tu música con el mismo retraso que la de tu amigo.
 
-Todavía no: BPM, turnos con escucha retrasada ni grabación.
+Todavía no: grabación de la sesión.
 
 ## Antes de abrirla
 
@@ -41,6 +43,36 @@ Las apps no están firmadas porque eso cuesta dinero cada año.
 ## Usarla
 
 Uno pulsa **Crear sala** y pasa el código. El otro lo escribe y pulsa **Entrar**.
+
+## Sincronía: por qué hace falta
+
+Por internet el audio tarda un poco en llegar. Cuando A pincha y B mete su tema encima, en casa de B suena cuadrado,
+pero a A le llega el tema de B con la ida y la vuelta de retraso y lo oye descuadrado.
+
+La solución es que **quien sale** (A) oiga su propia música con ese mismo retraso. Para eso:
+
+1. Quien sale pulsa **Sincronizar mi sonido** (o usa el minivisor o el atajo). Quien entra no lo activa.
+2. Su música tiene que sonar **solo por la app**: monitor arriba y los altavoces conectados al ordenador, no a la mesa.
+   Si suena también directa por la mesa se oiría dos veces. Rekordbox sigue enviando a los cascos el CUE.
+3. Si aun así notas un pequeño desfase, mueve el **Ajuste fino**.
+
+El retraso se calcula con la red y los búferes de los dos lados. Es una estimación: el ajuste fino sirve para afinarla.
+
+## BPM y tonalidad
+
+Se calculan escuchando la música (no leen Rekordbox), así que pueden tardar unos segundos tras cada canción y
+confundir el doble o la mitad del tempo: para eso están ÷2 y ×2. La tonalidad se muestra en notación Camelot, como Rekordbox.
+En pruebas con música sintética acierta el tempo con menos de 0,4 BPM y la tonalidad en todos los casos; con canciones
+reales puede fallar más. Para comparar con tus canciones y lo que marca Rekordbox:
+
+```bash
+npx electron tools/analyze-file.js "ruta/cancion1.mp3" "ruta/cancion2.flac"
+```
+
+## Minivisor
+
+Una tarjeta pequeña y siempre encima con los BPM, la tonalidad, la diferencia de pitch y el botón de sincronía.
+En Ajustes eliges si se muestra nunca, al minimizar la app o siempre. Se arrastra y recuerda su posición.
 
 ## Perfil
 

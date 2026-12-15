@@ -18,7 +18,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: node --test test/lib.test.js
+      - run: node --test test/lib.test.js test/dsp.test.js
       - name: Comprobar que la etiqueta coincide con la versión
         run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
       - run: npm run dist:mac

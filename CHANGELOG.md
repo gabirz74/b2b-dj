@@ -1,5 +1,14 @@
 # Cambios
 
+## 0.6.0
+
+- **Sincronía:** el botón «Sincronizar mi sonido» retrasa tu música lo que tarda la ida y la vuelta (más un ajuste fino), para que quien sale oiga la mezcla cuadrada cuando el otro entra. Los dos se avisan el estado.
+- **BPM y tonalidad:** la app calcula escuchando el tempo y la tonalidad (en Camelot y con su nombre) de tu música y de la de tu amigo, con botones ÷2 y ×2 para corregir el doble o la mitad.
+- **Comparación:** diferencia de BPM, cuánto mover el pitch para igualar y si las tonalidades combinan.
+- **Minivisor:** una tarjeta flotante siempre encima con todo lo anterior y el botón de sincronía. Se muestra sola al minimizar la app, o siempre, y recuerda dónde la dejas.
+- **Atajo global** (⌘⌥Y o Ctrl+Alt+Y) para activar la sincronía sin salir de Rekordbox.
+- Herramienta `tools/analyze-file.js` para comparar el análisis con tus canciones y con lo que marca Rekordbox.
+
 ## 0.5.0
 
 - Al elegir una foto se abre un recorte: se arrastra y se acerca dentro de un círculo para decidir qué se ve, y funciona igual en la bienvenida y en Ajustes.

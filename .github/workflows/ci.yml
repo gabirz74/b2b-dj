@@ -18,4 +18,4 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: node --test test/lib.test.js
+      - run: node --test test/lib.test.js test/dsp.test.js

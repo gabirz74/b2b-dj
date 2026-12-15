@@ -15,7 +15,7 @@ const QUALITY_BITRATE = { alta: 256000, normal: 128000, ahorro: 64000 };
 
 // ---------- Ajustes guardados ----------
 
-const DEFAULTS = { name: '', chime: true, onTop: false, quality: 'alta', updates: true };
+const DEFAULTS = { chime: true, onTop: false, quality: 'alta', updates: true, overlay: 'auto', overlayOpacity: 92, shortcut: true };
 const settings = JSON.parse(localStorage.getItem('b2b') || '{}');
 const pref = (key) => settings[key] ?? DEFAULTS[key];
 const persist = () => localStorage.setItem('b2b', JSON.stringify(settings));
@@ -33,11 +33,13 @@ persist();
 
 const ctx = new AudioContext({ latencyHint: 'interactive' });
 const monitorGain = ctx.createGain();
+const monitorDelay = ctx.createDelay(1);
 const friendGain = ctx.createGain();
 const outputBus = ctx.createGain();
 outputBus.gain.value = 0; // a 0 hasta tener una salida sin bucle
 const inputAnalyser = ctx.createAnalyser();
 const friendAnalyser = ctx.createAnalyser();
+monitorDelay.connect(monitorGain);
 monitorGain.connect(outputBus);
 friendGain.connect(outputBus);
 outputBus.connect(ctx.destination);
@@ -57,6 +59,14 @@ let hosting = false;
 let lastStats = null;
 let friendName = '';
 let friendPhoto = '';
+const analyzers = {};
+const readings = { me: null, friend: null };
+const factors = { me: 1, friend: 1 };
+let syncOn = false;
+let friendSync = false;
+let myIncoming = 0; // retraso estimado del audio que me llega
+let peerIncoming = null; // el que le llega a mi amigo, que él me cuenta
+let appliedDelay = 0;
 
 const gainFor = (value) => (value / 100) ** 2;
 
@@ -105,7 +115,8 @@ async function openInput(deviceId) {
   if (stream) {
     inputSource = ctx.createMediaStreamSource(stream);
     inputSource.connect(inputAnalyser);
-    inputSource.connect(monitorGain);
+    inputSource.connect(monitorDelay);
+    analyzers.me?.attach(inputSource);
     applyMuteSend();
     const sender = call?.peerConnection?.getSenders().find((s) => s.track?.kind === 'audio');
     await sender?.replaceTrack(stream.getAudioTracks()[0]);
@@ -204,6 +215,8 @@ function renderPeople() {
   showPhoto($('friendImg'), $('friendOrb'), present ? friendPhoto : '');
   $('friendOrb').dataset.present = String(present);
   $('muteFriend').disabled = !present;
+  $('deckMeName').textContent = myName();
+  $('deckFriendName').textContent = friendDisplay();
   const chatReady = Boolean(link?.open);
   $('chatInput').disabled = !chatReady;
   $('chatForm').querySelector('button').disabled = !chatReady;
@@ -327,6 +340,11 @@ function handleData(data) {
     friendName = B2BLib.normalizeUsername(clean(data.name, 24));
     friendPhoto = B2BLib.isValidPhoto(data.photo) ? data.photo : '';
     renderPeople();
+  } else if (data.t === 'sync') {
+    friendSync = Boolean(data.on);
+    applySync();
+  } else if (data.t === 'lat') {
+    peerIncoming = Number.isFinite(data.ms) ? Math.max(0, Math.min(2000, data.ms)) : null;
   } else if (data.t === 'chat') {
     const text = clean(data.text, 500);
     if (text) addMessage('them', text);
@@ -344,6 +362,7 @@ function useCall(next) {
     friendSource = ctx.createMediaStreamSource(stream);
     friendSource.connect(friendAnalyser);
     friendSource.connect(friendGain);
+    analyzers.friend?.attach(friendSource);
     ctx.resume();
   });
   next.on('close', () => { if (call === next) friendLeft(); });
@@ -392,6 +411,9 @@ function dropFriend() {
   oldLink?.close();
   friendSource?.disconnect();
   friendSource = null;
+  analyzers.friend?.detach();
+  friendSync = false;
+  peerIncoming = null;
   $('remoteAudio').srcObject = null;
   lastStats = null;
   muteFriend = false;
@@ -399,6 +421,8 @@ function dropFriend() {
   applyGains();
   for (const id of ['delay', 'ping', 'bufferNow', 'glitches']) $(id).textContent = '–';
   renderPeople();
+  renderRhythm();
+  applySync();
 }
 
 function leave() {
@@ -468,7 +492,10 @@ async function updateStats() {
     $('bufferNow').textContent = `${Math.round(bufferMs)} ms`;
     $('ping').textContent = `${Math.round(pingMs)} ms`;
     // Medio ping + búfer + un paquete de 10 ms + la tarjeta de sonido.
-    $('delay').textContent = `${Math.round(pingMs / 2 + bufferMs + 10 + outputMs)} ms`;
+    myIncoming = pingMs / 2 + bufferMs + 10 + outputMs;
+    $('delay').textContent = `${Math.round(myIncoming)} ms`;
+    sendLink({ t: 'lat', ms: Math.round(myIncoming) });
+    applySync();
     $('glitches').textContent = total > 0 ? `${lossPercent.toFixed(1)} %` : '–';
     const [level, text] = qualityOf(pingMs, lossPercent);
     $('quality').dataset.level = String(level);
@@ -544,14 +571,22 @@ const settingsPanel = B2BUI.createPanel($('settings'), {
 $('settingsBtn').addEventListener('click', () => (settingsPanel.isOpen() ? settingsPanel.close() : settingsPanel.open($('settingsBtn'))));
 $('chatBtn').addEventListener('click', () => (chatPanel.isOpen() ? chatPanel.close() : chatPanel.open($('chatBtn'))));
 
-for (const key of ['chime', 'onTop', 'updates']) {
+for (const key of ['chime', 'onTop', 'updates', 'shortcut']) {
   $(key).checked = Boolean(pref(key));
   $(key).addEventListener('change', () => {
     save(key, $(key).checked);
     if (key === 'onTop') bridge?.setAlwaysOnTop($(key).checked);
+    if (key === 'shortcut') bridge?.setShortcut($(key).checked);
   });
 }
-if (!bridge) $('onTopRow').hidden = true;
+if (!bridge) {
+  $('onTopRow').hidden = true;
+  $('overlaySection').hidden = true;
+}
+$('shortcutKeys').textContent = /Mac/i.test(navigator.platform) ? '⌘⌥Y' : 'Ctrl+Alt+Y';
+
+const overlayControl = B2BUI.segmented($('overlay-seg'), (value) => { save('overlay', value); bridge?.setOverlayMode(value); });
+overlayControl.set(pref('overlay'));
 
 const qualityControl = B2BUI.segmented($('quality-seg'), (value) => { save('quality', value); tuneSender(); });
 qualityControl.set(pref('quality'));
@@ -588,6 +623,15 @@ function resetSettings() {
   sliders.friend.set(100);
   sliders.monitor.set(0);
   sliders.buffer.set(0);
+  sliders.overlayOpacity.set(DEFAULTS.overlayOpacity);
+  $('shortcut').checked = DEFAULTS.shortcut;
+  bridge?.setShortcut(DEFAULTS.shortcut);
+  overlayControl.set(DEFAULTS.overlay);
+  bridge?.setOverlayMode(DEFAULTS.overlay);
+  $('syncTune').value = 0;
+  syncTune();
+  showTune();
+  applySync();
   refreshDevices();
 }
 
@@ -803,6 +847,142 @@ $('welcomeForm').addEventListener('submit', (e) => {
   notify(`Te damos la bienvenida, ${name}.`, 'ok');
 });
 
+// ---------- Ritmo y tonalidad ----------
+
+async function setupAnalysis() {
+  try {
+    await MusicAnalyzer.load(ctx);
+  } catch {
+    $('rhythmCard').hidden = true;
+    return;
+  }
+  analyzers.me = new MusicAnalyzer.Analyzer(ctx, (state) => onReading('me', state));
+  analyzers.friend = new MusicAnalyzer.Analyzer(ctx, (state) => onReading('friend', state));
+  if (inputSource) analyzers.me.attach(inputSource);
+  if (friendSource) analyzers.friend.attach(friendSource);
+}
+
+function onReading(who, state) {
+  readings[who] = state;
+  // Cuando para la música se olvida la corrección ×2 o ÷2: la siguiente canción puede ser otra.
+  if (state.silentSeconds >= 5) factors[who] = 1;
+  renderRhythm();
+}
+
+const shownBpm = (who) => (readings[who]?.bpm && !readings[who].silent ? readings[who].bpm * factors[who] : null);
+const shownKey = (who) => (readings[who]?.key && !readings[who].silent ? readings[who].key : null);
+
+function setText(id, text) {
+  const el = $(id);
+  if (el.textContent !== text) {
+    el.textContent = text;
+    el.removeAttribute('data-changed');
+    void el.offsetWidth;
+    el.setAttribute('data-changed', '');
+  }
+}
+
+function rhythmSummary() {
+  const [mine, theirs] = [shownBpm('me'), shownBpm('friend')];
+  const relation = Dsp.keyRelation(shownKey('me')?.camelot, shownKey('friend')?.camelot);
+  const pitch = mine && theirs ? Dsp.pitchPercent(mine, theirs) : null;
+  return { mine, theirs, relation, pitch };
+}
+
+function renderRhythm() {
+  for (const [who, suffix] of [['me', 'Me'], ['friend', 'Friend']]) {
+    const bpm = shownBpm(who);
+    const key = shownKey(who);
+    setText(`bpm${suffix}`, bpm ? bpm.toFixed(1) : '–');
+    setText(`key${suffix}`, key ? key.camelot : '–');
+    $(`key${suffix}Name`).textContent = key ? key.label : '';
+    const f = factors[who];
+    $(`factor${suffix}`).textContent = f === 1 ? '' : f > 1 ? `×${f}` : `÷${1 / f}`;
+  }
+  const { mine, theirs, relation, pitch } = rhythmSummary();
+  if (mine && theirs) {
+    const diff = theirs - mine;
+    setText('bpmDelta', `${diff >= 0 ? '+' : ''}${diff.toFixed(1)} BPM`);
+    $('pitchNeeded').textContent = Math.abs(pitch) < 0.05 ? 'Van al mismo tempo' : `Para igualar, tu pitch ${pitch >= 0 ? '+' : ''}${pitch.toFixed(1)} %`;
+  } else {
+    setText('bpmDelta', '–');
+    $('pitchNeeded').textContent = '';
+  }
+  $('keyRelation').textContent = relation ? relation.text : 'Sin datos';
+  $('keyRelation').dataset.level = relation ? relation.level : 'none';
+  pushOverlay();
+}
+
+for (const button of document.querySelectorAll('[data-who]')) {
+  button.addEventListener('click', () => {
+    const who = button.dataset.who;
+    factors[who] = Math.min(4, Math.max(0.25, button.dataset.op === 'half' ? factors[who] / 2 : factors[who] * 2));
+    renderRhythm();
+  });
+}
+
+// ---------- Sincronía: oír tu música con el mismo retraso que la de tu amigo ----------
+
+const roundTripMs = () => myIncoming + (peerIncoming ?? myIncoming);
+const syncDelayMs = () => Math.max(0, Math.min(900, roundTripMs() + Number($('syncTune').value)));
+
+function applySync() {
+  const wanted = syncOn ? syncDelayMs() : 0;
+  if (Math.abs(wanted - appliedDelay) > 8 || (wanted === 0) !== (appliedDelay === 0)) {
+    monitorDelay.delayTime.setTargetAtTime(wanted / 1000, ctx.currentTime, 0.08);
+    appliedDelay = wanted;
+  }
+  $('roundTrip').textContent = myIncoming ? `${Math.round(roundTripMs())} ms` : '–';
+  $('syncDelay').textContent = syncOn ? `${Math.round(wanted)} ms` : 'Desactivado';
+  let warning = '';
+  if (syncOn && Number($('monitor').value) < 20) warning = 'Tu monitor está casi a cero: no oirás tu música. Súbelo en «Mezcla».';
+  else if (syncOn && friendSync) warning = 'Los dos tenéis la sincronía activa: solo debería tenerla quien sale.';
+  else if (friendSync) warning = `${friendDisplay()} está sincronizando su sonido: entra tú y no la actives.`;
+  $('syncWarning').textContent = warning;
+  pushOverlay();
+}
+
+$('syncBtn').addEventListener('click', () => {
+  syncOn = !syncOn;
+  $('syncBtn').setAttribute('aria-pressed', String(syncOn));
+  $('syncBtnText').textContent = syncOn ? 'Sincronizando: estoy saliendo' : 'Sincronizar mi sonido';
+  sendLink({ t: 'sync', on: syncOn });
+  applySync();
+});
+
+const syncTune = B2BUI.paintRange($('syncTune'));
+if (settings.syncTune !== undefined) $('syncTune').value = settings.syncTune;
+syncTune();
+const showTune = () => { const v = Number($('syncTune').value); $('syncTuneValue').textContent = `${v > 0 ? '+' : ''}${v} ms`; };
+showTune();
+$('syncTune').addEventListener('input', () => { showTune(); save('syncTune', Number($('syncTune').value)); applySync(); });
+
+// ---------- Minivisor flotante ----------
+
+let lastOverlay = 0;
+let overlayTimer = null;
+function pushOverlay() {
+  if (!bridge?.overlayState) return;
+  // Como mucho cuatro envíos por segundo, pero el último dato siempre llega.
+  const wait = 250 - (Date.now() - lastOverlay);
+  if (wait > 0) {
+    if (!overlayTimer) overlayTimer = setTimeout(() => { overlayTimer = null; pushOverlay(); }, wait);
+    return;
+  }
+  lastOverlay = Date.now();
+  const { mine, theirs, relation, pitch } = rhythmSummary();
+  bridge.overlayState({
+    connected: call?.peerConnection?.connectionState === 'connected',
+    me: { name: myName(), bpm: mine, key: shownKey('me')?.camelot || '' },
+    friend: { name: friendDisplay(), bpm: theirs, key: shownKey('friend')?.camelot || '' },
+    relation: relation || null,
+    pitch,
+    syncOn,
+    friendSync,
+    delay: syncOn ? Math.round(appliedDelay) : null,
+  });
+}
+
 // ---------- Controles principales ----------
 
 function bindSlider(id, apply, format) {
@@ -821,8 +1001,9 @@ function bindSlider(id, apply, format) {
 
 const sliders = {
   friend: bindSlider('friend', applyGains, (v) => `${v} %`),
-  monitor: bindSlider('monitor', applyGains, (v) => `${v} %`),
+  monitor: bindSlider('monitor', () => { applyGains(); applySync(); }, (v) => `${v} %`),
   buffer: bindSlider('buffer', applyBuffer, (v) => (v ? `${v} ms` : 'Auto')),
+  overlayOpacity: bindSlider('overlayOpacity', () => bridge?.setOverlayOpacity($('overlayOpacity').value), (v) => `${v} %`),
 };
 
 B2BUI.enhanceSelect($('input'));
@@ -920,12 +1101,17 @@ async function start() {
   }
   await refreshDevices();
   navigator.mediaDevices.addEventListener('devicechange', refreshDevices);
+  setupAnalysis();
 }
 
 async function boot() {
   B2BUI.mountLogos();
   bridge?.getVersion().then((v) => { $('versionText').textContent = `Versión ${v}`; });
   if (pref('onTop')) bridge?.setAlwaysOnTop(true);
+  bridge?.setOverlayMode(pref('overlay'));
+  bridge?.setOverlayOpacity(pref('overlayOpacity'));
+  bridge?.setShortcut(pref('shortcut'));
+  bridge?.onOverlayAction?.((action) => { if (action?.type === 'sync') $('syncBtn').click(); });
   const splashDone = B2BUI.splash({ skip: params.get('splash') === '0' });
   const started = start();
   await splashDone;

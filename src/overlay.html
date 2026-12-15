@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'">
+  <title>Minivisor B2B DJ</title>
+  <link rel="stylesheet" href="overlay.css">
+</head>
+<body>
+  <main class="card" id="card" data-connected="false">
+    <header>
+      <span class="dot" aria-hidden="true"></span>
+      <strong>B2B DJ</strong>
+      <span class="spacer"></span>
+      <button id="open" type="button" title="Mostrar la app" aria-label="Mostrar la app">↗</button>
+      <button id="close" type="button" title="Cerrar el minivisor" aria-label="Cerrar el minivisor">×</button>
+    </header>
+
+    <section class="row mine" aria-label="Tu música">
+      <span class="who" id="meName">Tú</span>
+      <span class="bpm" id="meBpm">–</span>
+      <span class="key" id="meKey">–</span>
+    </section>
+    <section class="row theirs" aria-label="La música de tu amigo">
+      <span class="who" id="friendName">Tu amigo</span>
+      <span class="bpm" id="friendBpm">–</span>
+      <span class="key" id="friendKey">–</span>
+    </section>
+
+    <p class="line" id="detail" aria-live="polite"></p>
+    <p class="relation" id="relation" data-level="none"></p>
+
+    <button id="sync" class="sync" type="button" aria-pressed="false">Sincronizar mi sonido</button>
+  </main>
+  <script src="overlay.js"></script>
+</body>
+</html>

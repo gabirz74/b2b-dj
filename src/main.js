@@ -4,6 +4,7 @@ const path = require('node:path');
 const { app, BrowserWindow, ipcMain, nativeTheme, net, powerSaveBlocker, session, shell, systemPreferences } = require('electron');
 const pkg = require('../package.json');
 const { isNewer } = require('./lib.js');
+const { createOverlayController } = require('./overlay-controller.js');
 
 const ALLOWED = new Set(['media', 'speaker-selection', 'clipboard-sanitized-write']);
 
@@ -15,6 +16,9 @@ function repoSlug() {
   const raw = typeof pkg.repository === 'string' ? pkg.repository : pkg.repository?.url || '';
   return raw.match(/(?:github\.com[/:])?([\w.-]+\/[\w.-]+?)(?:\.git)?$/)?.[1] || '';
 }
+
+let mainWindow = null;
+const overlay = createOverlayController({ userDataDir: app.getPath('userData'), getMainWindow: () => mainWindow });
 
 function createWindow() {
   const win = new BrowserWindow({
@@ -38,9 +42,12 @@ function createWindow() {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (event) => event.preventDefault());
   win.loadFile(path.join(__dirname, 'index.html'));
+  mainWindow = win;
+  overlay.attachMain(win);
 }
 
 function registerIpc() {
+  overlay.register();
   ipcMain.handle('b2b:version', () => app.getVersion());
 
   ipcMain.handle('b2b:always-on-top', (event, on) => {
@@ -91,3 +98,4 @@ app.whenReady().then(async () => {
 });
 
 app.on('window-all-closed', () => app.quit());
+app.on('will-quit', () => overlay.destroy());

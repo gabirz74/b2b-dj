@@ -149,6 +149,57 @@
         <p class="hint">Déjalo a cero si la mesa ya saca tu música por los altavoces. Súbelo si tus altavoces están en el PC y no en la mesa.</p>
       </section>
 
+      <section class="card rhythm" id="rhythmCard" aria-labelledby="rhythmTitle">
+        <h2 id="rhythmTitle">Ritmo y tonalidad</h2>
+        <div class="rhythm-grid">
+          <div class="deck mine">
+            <p class="deck-name" id="deckMeName">Tú</p>
+            <p class="bpm"><span id="bpmMe">–</span><small>BPM</small><em id="factorMe"></em></p>
+            <p class="key"><span id="keyMe">–</span><small id="keyMeName"></small></p>
+            <div class="deck-tools">
+              <button class="chip" type="button" data-who="me" data-op="half" aria-label="Dividir tu tempo entre dos">÷2</button>
+              <button class="chip" type="button" data-who="me" data-op="double" aria-label="Multiplicar tu tempo por dos">×2</button>
+            </div>
+          </div>
+          <div class="versus" aria-live="polite">
+            <p class="delta" id="bpmDelta">–</p>
+            <p id="pitchNeeded" class="hint"></p>
+            <p id="keyRelation" class="relation" data-level="none">Sin datos</p>
+          </div>
+          <div class="deck theirs">
+            <p class="deck-name" id="deckFriendName">Tu amigo</p>
+            <p class="bpm"><span id="bpmFriend">–</span><small>BPM</small><em id="factorFriend"></em></p>
+            <p class="key"><span id="keyFriend">–</span><small id="keyFriendName"></small></p>
+            <div class="deck-tools">
+              <button class="chip" type="button" data-who="friend" data-op="half" aria-label="Dividir su tempo entre dos">÷2</button>
+              <button class="chip" type="button" data-who="friend" data-op="double" aria-label="Multiplicar su tempo por dos">×2</button>
+            </div>
+          </div>
+        </div>
+        <p class="hint">Se calcula escuchando la música: tarda unos segundos en cada canción y puede confundir el doble o la mitad. Si pasa, usa ÷2 o ×2.</p>
+      </section>
+
+      <section class="card sync" aria-labelledby="syncTitle">
+        <h2 id="syncTitle">Sincronía</h2>
+        <div class="sync-row">
+          <button id="syncBtn" type="button" class="sync-toggle" aria-pressed="false">
+            <span class="sync-dot"></span><span id="syncBtnText">Sincronizar mi sonido</span>
+          </button>
+          <p class="hint">Actívalo cuando <strong>tu amigo entra</strong> sobre tu música: oirás la tuya con el mismo retraso que la suya y la mezcla sonará cuadrada. Quien entra no lo activa.</p>
+        </div>
+        <dl>
+          <div><dt>Ida y vuelta</dt><dd id="roundTrip">–</dd></div>
+          <div><dt>Tu música se retrasa</dt><dd id="syncDelay">Desactivado</dd></div>
+        </dl>
+        <div class="slider">
+          <label for="syncTune">Ajuste fino</label>
+          <input id="syncTune" type="range" min="-100" max="100" step="5" value="0">
+          <output id="syncTuneValue"></output>
+        </div>
+        <p class="hint warn-line" id="syncWarning"></p>
+        <p class="hint">Para que funcione, <strong>tu música debe sonar solo por la app</strong> (monitor arriba y altavoces en el ordenador), no directa por la mesa: si no, la oirías dos veces.</p>
+      </section>
+
       <section class="card conn" aria-labelledby="connTitle">
         <h2 id="connTitle">Conexión</h2>
         <dl>
@@ -265,6 +316,24 @@
       </div>
       <p class="hint">Alta envía unos 256 kb/s; Ahorro, 64 kb/s, para conexiones flojas.</p>
 
+      <div id="overlaySection">
+        <h3>Minivisor</h3>
+        <p class="setting-label" id="overlayLabel">Mostrar la tarjeta flotante</p>
+        <div id="overlay-seg" class="segmented" role="radiogroup" aria-labelledby="overlayLabel">
+          <span class="seg-thumb"></span>
+          <label><input type="radio" name="overlay" value="never"><span>Nunca</span></label>
+          <label><input type="radio" name="overlay" value="auto"><span>Al minimizar</span></label>
+          <label><input type="radio" name="overlay" value="always"><span>Siempre</span></label>
+        </div>
+        <p class="hint">Una tarjeta pequeña que se queda encima de Rekordbox con los BPM, la tonalidad y el botón de sincronía.</p>
+        <div class="slider">
+          <label for="overlayOpacity">Opacidad</label>
+          <input id="overlayOpacity" type="range" min="40" max="100" value="92">
+          <output id="overlayOpacityValue"></output>
+        </div>
+        <label class="switch"><input id="shortcut" type="checkbox" role="switch"><span class="track"><span class="thumb"></span></span><span>Atajo global <kbd id="shortcutKeys"></kbd> para sincronizar</span></label>
+      </div>
+
       <h3 id="windowTitle">Ventana</h3>
       <label class="switch" id="onTopRow"><input id="onTop" type="checkbox" role="switch"><span class="track"><span class="thumb"></span></span><span>Mantenerla encima de las demás</span></label>
 
@@ -298,6 +367,8 @@
 
   <script src="../node_modules/peerjs/dist/peerjs.min.js"></script>
   <script src="lib.js"></script>
+  <script src="dsp.js"></script>
+  <script src="analyzer.js"></script>
   <script src="ui.js"></script>
   <script src="app.js"></script>
 </body>
