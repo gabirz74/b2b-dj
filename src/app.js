@@ -18,10 +18,16 @@ const QUALITY_BITRATE = { alta: 256000, normal: 128000, ahorro: 64000 };
 const DEFAULTS = { name: '', chime: true, onTop: false, quality: 'alta', updates: true };
 const settings = JSON.parse(localStorage.getItem('b2b') || '{}');
 const pref = (key) => settings[key] ?? DEFAULTS[key];
+const persist = () => localStorage.setItem('b2b', JSON.stringify(settings));
 const save = (key, value) => {
   settings[key] = value;
-  localStorage.setItem('b2b', JSON.stringify(settings));
+  persist();
 };
+
+// Versiones anteriores guardaban nombre y foto sueltos: se aprovechan para rellenar la bienvenida.
+const legacyProfile = { name: settings.name || '', photo: settings.photo || '' };
+for (const old of ['name', 'photo', 'google']) delete settings[old];
+persist();
 
 // ---------- Grafo de audio ----------
 
@@ -179,8 +185,13 @@ async function refreshDevices() {
 // ---------- Personas ----------
 
 const clean = (text, max) => String(text ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max);
-const myName = () => clean(pref('name'), 24) || 'Tú';
-const friendDisplay = () => friendName || 'Tu amigo';
+const profile = () => settings.profile || null;
+const saveProfile = (patch) => save('profile', { ...profile(), ...patch });
+// La app te llama por tu nombre; tu amigo te ve por tu nombre de usuario.
+const myName = () => clean(profile()?.name, 24) || 'Tú';
+const myUser = () => profile()?.username || '';
+const myPhoto = () => profile()?.photo || '';
+const friendDisplay = () => (friendName ? `@${friendName}` : 'Tu amigo');
 const initialOf = (name) => (name.match(/[\p{L}\p{N}]/u)?.[0] || '?').toUpperCase();
 
 function renderPeople() {
@@ -291,7 +302,8 @@ function joinRoom(code) {
 }
 
 function sendHello() {
-  sendLink({ t: 'hello', name: clean(pref('name'), 24), photo: pref('photo') || '' });
+  // 'name' lleva el nombre de usuario: así lo entienden también las versiones anteriores.
+  sendLink({ t: 'hello', name: myUser(), photo: myPhoto() });
 }
 
 function sendLink(message) {
@@ -312,7 +324,7 @@ function useLink(conn) {
 function handleData(data) {
   if (!data || typeof data !== 'object') return;
   if (data.t === 'hello') {
-    friendName = clean(data.name, 24);
+    friendName = B2BLib.normalizeUsername(clean(data.name, 24));
     friendPhoto = B2BLib.isValidPhoto(data.photo) ? data.photo : '';
     renderPeople();
   } else if (data.t === 'chat') {
@@ -532,15 +544,6 @@ const settingsPanel = B2BUI.createPanel($('settings'), {
 $('settingsBtn').addEventListener('click', () => (settingsPanel.isOpen() ? settingsPanel.close() : settingsPanel.open($('settingsBtn'))));
 $('chatBtn').addEventListener('click', () => (chatPanel.isOpen() ? chatPanel.close() : chatPanel.open($('chatBtn'))));
 
-let nameTimer;
-$('name').value = pref('name');
-$('name').addEventListener('input', () => {
-  save('name', clean($('name').value, 24));
-  renderProfile();
-  clearTimeout(nameTimer);
-  nameTimer = setTimeout(sendHello, 300);
-});
-
 for (const key of ['chime', 'onTop', 'updates']) {
   $(key).checked = Boolean(pref(key));
   $(key).addEventListener('change', () => {
@@ -572,8 +575,8 @@ async function checkUpdate({ quiet }) {
 }
 $('checkUpdate').addEventListener('click', () => checkUpdate({ quiet: false }));
 
-// Se queda la cuenta, el nombre y la foto. No se recarga la página: la app bloquea cualquier navegación.
-const PROFILE_KEYS = ['name', 'photo', 'google'];
+// Se queda la cuenta (nombre, usuario y foto). No se recarga la página: la app bloquea cualquier navegación.
+const PROFILE_KEYS = ['profile'];
 
 function resetSettings() {
   for (const key of Object.keys(settings)) if (!PROFILE_KEYS.includes(key)) delete settings[key];
@@ -607,7 +610,7 @@ $('reset').addEventListener('click', () => {
   resetTimer = setTimeout(disarmReset, 3500);
 });
 
-// ---------- Perfil: foto y cuenta de Google ----------
+// ---------- Cuenta local: nombre, usuario y foto ----------
 
 function showPhoto(img, orb, src) {
   if (src) img.src = src; else img.removeAttribute('src');
@@ -616,17 +619,14 @@ function showPhoto(img, orb, src) {
 }
 
 function renderProfile() {
-  const photo = pref('photo');
-  const signedIn = Boolean(pref('google'));
+  const photo = myPhoto();
   showPhoto($('avatarImg'), null, photo);
   showPhoto($('meImg'), $('meOrb'), photo);
   $('avatarInitial').textContent = initialOf(myName());
   $('avatarInitial').hidden = Boolean(photo);
   $('photoRemove').disabled = !photo;
-  $('googleBtn').hidden = signedIn;
-  $('signOut').hidden = !signedIn;
-  $('accountTitle').textContent = signedIn ? myName() : 'Sin cuenta';
-  $('accountSub').textContent = signedIn ? 'Conectado con Google' : 'Inicia sesión para usar tu nombre y tu foto de Google.';
+  $('accountTitle').textContent = myName();
+  $('accountSub').textContent = myUser() ? `@${myUser()} · así te ve tu amigo` : '';
   renderPeople();
 }
 
@@ -648,20 +648,15 @@ async function shrinkPhoto(src) {
   return canvas.toDataURL('image/jpeg', 0.85);
 }
 
-function setPhoto(dataUrl) {
-  save('photo', dataUrl);
-  renderProfile();
-  sendHello();
-}
-
-$('avatarBtn').addEventListener('click', () => $('photoFile').click());
-$('photoPick').addEventListener('click', () => $('photoFile').click());
-$('photoRemove').addEventListener('click', () => setPhoto(''));
-$('photoFile').addEventListener('change', async () => {
-  const file = $('photoFile').files[0];
-  $('photoFile').value = '';
-  if (!file) return;
-  if (file.size > 10 * 1024 * 1024) return notify('La imagen pesa demasiado (máximo 10 MB).', 'error');
+// Lee un archivo elegido y devuelve la foto lista, o '' si no se puede usar.
+async function readPhoto(input) {
+  const file = input.files[0];
+  input.value = '';
+  if (!file) return '';
+  if (file.size > 10 * 1024 * 1024) {
+    notify('La imagen pesa demasiado (máximo 10 MB).', 'error');
+    return '';
+  }
   try {
     const src = await new Promise((resolve, reject) => {
       const reader = new FileReader();
@@ -669,59 +664,154 @@ $('photoFile').addEventListener('change', async () => {
       reader.onerror = () => reject(new Error('No se puede leer el archivo.'));
       reader.readAsDataURL(file);
     });
-    setPhoto(await shrinkPhoto(src));
-    return notify('Foto actualizada.', 'ok');
+    return await shrinkPhoto(src);
   } catch {
-    return notify('No se ha podido usar esa imagen. Prueba con una PNG, JPG o WebP.', 'error');
+    notify('No se ha podido usar esa imagen. Prueba con una PNG, JPG o WebP.', 'error');
+    return '';
   }
-});
+}
 
-const GOOGLE_ERRORS = {
-  cancelled: 'Has cancelado el inicio de sesión.',
-  timeout: 'Se ha agotado el tiempo. Vuelve a pulsar el botón e inicia sesión en el navegador.',
-  busy: 'Ya hay un inicio de sesión en marcha.',
-  'not-configured': 'El inicio de sesión con Google no está configurado en esta versión.',
-};
-
-$('googleBtn').addEventListener('click', async () => {
-  const label = $('googleBtn').querySelector('span');
-  $('googleBtn').disabled = true;
-  $('googleBtn').classList.add('loading');
-  label.textContent = 'Esperando al navegador…';
-  const result = await bridge.googleSignIn();
-  $('googleBtn').disabled = false;
-  $('googleBtn').classList.remove('loading');
-  label.textContent = 'Continuar con Google';
-  if (!result.ok) return notify(GOOGLE_ERRORS[result.error] || 'No se ha podido iniciar sesión con Google.', 'error');
-
-  save('google', true);
-  if (result.name) {
-    save('name', clean(result.name, 24));
-    $('name').value = pref('name');
-  }
-  if (result.photo) {
-    try {
-      save('photo', await shrinkPhoto(result.photo));
-    } catch {
-      // Sin foto de Google: se conserva la que hubiera.
-    }
-  }
+function setPhoto(dataUrl) {
+  saveProfile({ photo: dataUrl });
   renderProfile();
   sendHello();
-  return notify(`Hola, ${myName()}.`, 'ok');
-});
-
-$('signOut').addEventListener('click', () => {
-  save('google', false);
-  renderProfile();
-  notify('Has cerrado sesión. Tu nombre y tu foto se quedan en este equipo.', 'info');
-});
-
-async function setupGoogle() {
-  const ready = Boolean(bridge && await bridge.googleAvailable());
-  $('googleBtn').disabled = !ready;
-  $('googleHint').textContent = ready ? '' : (bridge ? 'El inicio de sesión con Google no está configurado en esta versión.' : 'El inicio de sesión con Google solo está en la app de escritorio.');
 }
+
+// --- Ajustes de la cuenta ---
+
+$('avatarBtn').addEventListener('click', () => $('photoFile').click());
+$('photoPick').addEventListener('click', () => $('photoFile').click());
+$('photoRemove').addEventListener('click', () => setPhoto(''));
+$('photoFile').addEventListener('change', async () => {
+  const photo = await readPhoto($('photoFile'));
+  if (photo) {
+    setPhoto(photo);
+    notify('Foto actualizada.', 'ok');
+  }
+});
+
+function syncAccountFields() {
+  $('name').value = profile()?.name || '';
+  $('username').value = profile()?.username || '';
+  $('username').classList.remove('invalid');
+  $('usernameHint').textContent = 'Es lo que ve tu amigo, junto a tu foto.';
+  $('usernameHint').classList.remove('warn');
+}
+
+$('name').addEventListener('input', () => {
+  const value = clean($('name').value, 24);
+  if (!value) return;
+  saveProfile({ name: value });
+  renderProfile();
+});
+$('name').addEventListener('change', () => { $('name').value = profile()?.name || ''; });
+
+let userTimer;
+$('username').addEventListener('input', () => {
+  const valid = B2BLib.isValidUsername($('username').value);
+  $('username').classList.toggle('invalid', !valid);
+  $('usernameHint').classList.toggle('warn', !valid);
+  $('usernameHint').textContent = valid ? 'Es lo que ve tu amigo, junto a tu foto.' : 'De 3 a 20 letras, números, punto, guion o guion bajo.';
+  if (!valid) return;
+  saveProfile({ username: B2BLib.normalizeUsername($('username').value) });
+  renderProfile();
+  clearTimeout(userTimer);
+  userTimer = setTimeout(sendHello, 300);
+});
+$('username').addEventListener('change', syncAccountFields);
+
+let deleteTimer;
+function disarmDelete() {
+  clearTimeout(deleteTimer);
+  $('deleteAccount').classList.remove('confirm');
+  $('deleteAccount').textContent = 'Borrar mi cuenta';
+}
+$('deleteAccount').addEventListener('click', () => {
+  if (!$('deleteAccount').classList.contains('confirm')) {
+    $('deleteAccount').classList.add('confirm');
+    $('deleteAccount').textContent = '¿Seguro? Pulsa otra vez';
+    deleteTimer = setTimeout(disarmDelete, 3500);
+    return;
+  }
+  disarmDelete();
+  leave();
+  delete settings.profile;
+  persist();
+  settingsPanel.close();
+  renderProfile();
+  openWelcome();
+  notify('Tu cuenta se ha borrado de este ordenador.', 'info');
+});
+
+// --- Pantalla de bienvenida: crear la cuenta ---
+
+const draft = { photo: '' };
+
+function renderDraftPhoto() {
+  showPhoto($('welcomeImg'), null, draft.photo);
+  $('welcomeInitial').hidden = Boolean(draft.photo);
+  $('welcomeInitial').textContent = initialOf($('welcomeName').value) === '?' ? '?' : initialOf($('welcomeName').value);
+  $('welcomeRemove').disabled = !draft.photo;
+}
+
+function openWelcome(prefill = {}) {
+  $('welcomeName').value = clean(prefill.name, 24);
+  $('welcomeUser').value = '';
+  $('welcomeName').classList.remove('invalid');
+  $('welcomeUser').classList.remove('invalid');
+  $('welcomeError').textContent = '';
+  draft.photo = B2BLib.isValidPhoto(prefill.photo) ? prefill.photo : '';
+  renderDraftPhoto();
+  $('welcome').inert = false;
+  $('welcome').setAttribute('aria-hidden', 'false');
+  $('welcome').classList.add('show');
+  $('app').inert = true;
+  $(prefill.name ? 'welcomeUser' : 'welcomeName').focus({ preventScroll: true });
+}
+
+function closeWelcome() {
+  $('welcome').classList.remove('show');
+  $('welcome').setAttribute('aria-hidden', 'true');
+  $('welcome').inert = true;
+  $('app').inert = false;
+}
+
+$('welcomeAvatar').addEventListener('click', () => $('welcomeFile').click());
+$('welcomePick').addEventListener('click', () => $('welcomeFile').click());
+$('welcomeRemove').addEventListener('click', () => { draft.photo = ''; renderDraftPhoto(); });
+$('welcomeFile').addEventListener('change', async () => {
+  const photo = await readPhoto($('welcomeFile'));
+  if (photo) {
+    draft.photo = photo;
+    renderDraftPhoto();
+  }
+});
+$('welcomeName').addEventListener('input', () => { $('welcomeName').classList.remove('invalid'); renderDraftPhoto(); });
+$('welcomeUser').addEventListener('input', () => $('welcomeUser').classList.remove('invalid'));
+
+$('welcomeForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const name = clean($('welcomeName').value, 24);
+  const username = B2BLib.normalizeUsername($('welcomeUser').value);
+  let error = '';
+  if (!name) {
+    error = 'Escribe tu nombre.';
+    $('welcomeName').classList.add('invalid');
+    $('welcomeName').focus();
+  } else if (!B2BLib.isValidUsername(username)) {
+    error = 'El nombre de usuario debe tener de 3 a 20 letras, números, punto, guion o guion bajo, sin espacios.';
+    $('welcomeUser').classList.add('invalid');
+    $('welcomeUser').focus();
+  }
+  $('welcomeError').textContent = error;
+  if (error) return;
+
+  save('profile', { name, username, photo: draft.photo });
+  closeWelcome();
+  syncAccountFields();
+  renderProfile();
+  notify(`Te damos la bienvenida, ${name}.`, 'ok');
+});
 
 // ---------- Controles principales ----------
 
@@ -830,7 +920,6 @@ setInterval(updateStats, 1000);
 async function start() {
   refreshControls();
   renderProfile();
-  setupGoogle();
   showRoom('');
   try {
     // Sin permiso, el sistema no da los nombres de los dispositivos.
@@ -851,6 +940,9 @@ async function boot() {
   const started = start();
   await splashDone;
   document.body.classList.replace('booting', 'ready');
+  syncAccountFields();
+  renderProfile();
+  if (!profile()) openWelcome(legacyProfile);
   await started;
   if (pref('updates')) checkUpdate({ quiet: true });
 }

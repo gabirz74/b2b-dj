@@ -1,5 +1,12 @@
 # Cambios
 
+## 0.4.0
+
+- Se quita el inicio de sesión con Google.
+- Cuenta local: al abrir la app por primera vez se crea con nombre, nombre de usuario y foto opcional.
+- La app te llama por tu nombre; tu amigo te ve por tu nombre de usuario y tu foto.
+- Se puede editar el perfil y borrar la cuenta desde Ajustes.
+
 ## 0.3.0
 
 - Arreglado: el botón de restablecer ajustes no hacía nada al confirmar. Ahora funciona y no cierra tu sesión ni toca tu nombre o tu foto.

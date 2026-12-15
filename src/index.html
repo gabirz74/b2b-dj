@@ -167,6 +167,41 @@
     </main>
   </div>
 
+  <div id="welcome" class="welcome" role="dialog" aria-modal="true" aria-labelledby="welcomeTitle" aria-hidden="true" inert>
+    <form id="welcomeForm" class="welcome-card" novalidate>
+      <div data-logo class="welcome-logo"></div>
+      <h2 id="welcomeTitle">Crea tu cuenta</h2>
+      <p class="hint">Solo tarda un momento. Se guarda en este ordenador.</p>
+
+      <div class="welcome-photo">
+        <button id="welcomeAvatar" class="avatar big" type="button" aria-label="Elegir una foto de perfil">
+          <img id="welcomeImg" alt="" hidden><span id="welcomeInitial">?</span>
+          <span class="avatar-edit"><svg class="i"><use href="#i-camera"/></svg></span>
+        </button>
+        <div>
+          <strong>Foto de perfil</strong>
+          <span class="hint">Opcional. Es la que verá tu amigo.</span>
+          <div class="row spaced">
+            <button id="welcomePick" type="button">Elegir foto</button>
+            <button id="welcomeRemove" type="button" class="quiet" disabled>Quitar</button>
+          </div>
+        </div>
+      </div>
+      <input id="welcomeFile" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+
+      <label for="welcomeName">Tu nombre</label>
+      <input id="welcomeName" class="text" maxlength="24" autocomplete="off" spellcheck="false" placeholder="Por ejemplo, Gabi">
+      <p class="hint">Así te llamará la app.</p>
+
+      <label for="welcomeUser">Nombre de usuario</label>
+      <input id="welcomeUser" class="text" maxlength="21" autocomplete="off" spellcheck="false" placeholder="Por ejemplo, gabi_dj">
+      <p class="hint">Es lo que verá tu amigo. De 3 a 20 letras, números, punto, guion o guion bajo.</p>
+
+      <p id="welcomeError" class="form-error" role="alert"></p>
+      <button class="primary" type="submit">Crear cuenta</button>
+    </form>
+  </div>
+
   <div id="scrim"></div>
 
   <aside id="settings" class="panel" aria-label="Ajustes" aria-hidden="true" inert>
@@ -182,8 +217,8 @@
           <span class="avatar-edit"><svg class="i"><use href="#i-camera"/></svg></span>
         </button>
         <div class="account-info">
-          <strong id="accountTitle">Sin cuenta</strong>
-          <span id="accountSub">Inicia sesión para usar tu nombre y tu foto de Google.</span>
+          <strong id="accountTitle">Tú</strong>
+          <span id="accountSub"></span>
         </div>
       </div>
       <input id="photoFile" type="file" accept="image/png,image/jpeg,image/webp" hidden>
@@ -191,15 +226,14 @@
         <button id="photoPick" type="button">Cambiar foto</button>
         <button id="photoRemove" type="button" class="quiet">Quitar foto</button>
       </div>
-      <button id="googleBtn" type="button" class="google">
-        <svg class="g-logo" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M23.52 12.27c0-.85-.08-1.67-.22-2.45H12v4.64h6.46a5.52 5.52 0 0 1-2.4 3.62v3h3.88c2.27-2.09 3.58-5.17 3.58-8.81z"/><path fill="#34A853" d="M12 24c3.24 0 5.96-1.07 7.94-2.91l-3.88-3a7.2 7.2 0 0 1-10.7-3.78H1.4v3.1A12 12 0 0 0 12 24z"/><path fill="#FBBC05" d="M5.36 14.31a7.2 7.2 0 0 1 0-4.62V6.6H1.4a12 12 0 0 0 0 10.8l3.96-3.09z"/><path fill="#EA4335" d="M12 4.75c1.76 0 3.34.6 4.58 1.8l3.43-3.43A11.9 11.9 0 0 0 12 0 12 12 0 0 0 1.4 6.6l3.96 3.09A7.2 7.2 0 0 1 12 4.75z"/></svg>
-        <span>Continuar con Google</span>
-      </button>
-      <button id="signOut" type="button" class="quiet" hidden>Cerrar sesión</button>
-      <p class="hint" id="googleHint"></p>
       <label for="name">Tu nombre</label>
-      <input id="name" class="text" maxlength="24" placeholder="Cómo te verá tu amigo" autocomplete="off" spellcheck="false">
-      <p class="hint">Tu nombre y tu foto se envían a tu amigo mientras estáis conectados. Google no comparte tu correo con la app.</p>
+      <input id="name" class="text" maxlength="24" autocomplete="off" spellcheck="false">
+      <p class="hint">Así te llama la app. Tu amigo no lo ve.</p>
+      <label for="username">Nombre de usuario</label>
+      <input id="username" class="text" maxlength="21" autocomplete="off" spellcheck="false">
+      <p class="hint" id="usernameHint">Es lo que ve tu amigo, junto a tu foto.</p>
+      <button id="deleteAccount" type="button" class="danger spaced-top">Borrar mi cuenta</button>
+      <p class="hint">Se borra de este ordenador. No hay servidor: tu cuenta solo existe aquí.</p>
 
       <h3>Sonido</h3>
       <label class="switch"><input id="chime" type="checkbox" role="switch"><span class="track"><span class="thumb"></span></span><span>Sonido al conectar</span></label>

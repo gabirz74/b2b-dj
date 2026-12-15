@@ -2,13 +2,13 @@
 
 Back-to-back online entre dos DJs. Cada uno pincha con su Rekordbox y la app envía el audio al otro, directo entre los dos ordenadores.
 
-## Qué hace (versión 0.3)
+## Qué hace (versión 0.4)
 
 - Sala con código de 8 caracteres; entran dos personas.
 - Audio en estéreo con Opus, sin procesar (sin cancelación de eco ni compresión de voz).
 - Volumen de tu amigo y monitor de tu propia música.
 - Retraso estimado, ping, cortes, calidad de la conexión y ajuste del búfer.
-- Perfil con nombre y foto, que ve tu amigo, e inicio de sesión con Google.
+- Cuenta local con nombre, nombre de usuario y foto opcional.
 - Chat, silenciarte o silenciar a tu amigo y sonido al conectar.
 - Calidad del audio (alta, normal o ahorro) y ventana siempre encima.
 - Aviso de versiones nuevas.
@@ -42,24 +42,17 @@ Las apps no están firmadas porque eso cuesta dinero cada año.
 
 Uno pulsa **Crear sala** y pasa el código. El otro lo escribe y pulsa **Entrar**.
 
-## Cuenta de Google
+## Cuenta
 
-El botón «Continuar con Google» lee tu nombre y tu foto una vez, al entrar. No pide tu correo y no guarda ningún
-token. Tu nombre y tu foto se guardan en tu ordenador y solo se envían a tu amigo mientras estáis conectados.
-Son datos que cada uno escribe, no están verificados.
+La primera vez que abres la app te pide crear una cuenta:
 
-Necesita unas credenciales de Google que no están en el repositorio:
+- **Nombre:** así te llama la app. Tu amigo no lo ve.
+- **Nombre de usuario:** lo que ve tu amigo, de 3 a 20 letras, números, punto, guion o guion bajo.
+- **Foto de perfil:** opcional.
 
-1. En [Google Cloud](https://console.cloud.google.com/) crea un proyecto y abre *APIs y servicios → Pantalla de consentimiento de OAuth*.
-   Tipo *Externo*, permisos `openid` y `profile`, y publica la aplicación.
-2. En *Credenciales → Crear credenciales → ID de cliente de OAuth*, elige *Aplicación de escritorio*.
-3. Para probarla en tu ordenador, crea `src/google-config.json` (hay un ejemplo en `src/google-config.example.json`).
-   Ese archivo está en `.gitignore`.
-4. Para que las versiones publicadas lo incluyan, guarda los datos como secretos del repositorio:
-   `gh secret set GOOGLE_CLIENT_ID` y `gh secret set GOOGLE_CLIENT_SECRET`.
-
-Google dice que el secreto de una app de escritorio no es confidencial, pero queda dentro de la app instalada.
-Por eso no se sube al repositorio.
+La cuenta se guarda solo en tu ordenador. No hay contraseña ni servidor, así que el nombre de usuario
+no es único en el mundo y no está verificado: es lo que cada uno escribe. Puedes cambiarlo todo o borrar
+la cuenta desde Ajustes.
 
 ## Desarrollo
 

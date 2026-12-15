@@ -69,7 +69,12 @@ const B2BLib = (() => {
   const PHOTO_PATTERN = /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/;
   const isValidPhoto = (value) => typeof value === 'string' && value.length <= 40000 && PHOTO_PATTERN.test(value);
 
-  return { isValidPhoto, isNewer, ALPHABET, CODE_LENGTH, makeRoomCode, normalizeCode, tuneOpus, isVirtualCable, isLoopRisk, defaultInput, defaultOutput };
+  // Nombre de usuario: lo que ve el otro. Sin espacios, de 3 a 20 caracteres.
+  const USERNAME_PATTERN = /^[A-Za-z0-9_.-]{3,20}$/;
+  const normalizeUsername = (text) => String(text ?? '').trim().replace(/^@+/, '');
+  const isValidUsername = (text) => USERNAME_PATTERN.test(normalizeUsername(text));
+
+  return { normalizeUsername, isValidUsername, isValidPhoto, isNewer, ALPHABET, CODE_LENGTH, makeRoomCode, normalizeCode, tuneOpus, isVirtualCable, isLoopRisk, defaultInput, defaultOutput };
 })();
 
 if (typeof module !== 'undefined') module.exports = B2BLib;

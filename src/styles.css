@@ -557,9 +557,47 @@ dd { margin: 0; font-size: 26px; font-weight: 600; font-variant-numeric: tabular
 .avatar:hover .avatar-edit, .avatar:focus-visible .avatar-edit { opacity: 1; }
 .avatar:hover:not(:disabled) { transform: scale(1.05); border-color: var(--mine); background: var(--field); }
 
-button.google { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; margin-top: 12px; color: #1f1f1f; background: #fff; border-color: transparent; font-weight: 600; }
-button.google:hover:not(:disabled) { background: #f1f3f4; border-color: transparent; }
-button.google:disabled { opacity: 0.45; }
-button.google .g-logo { width: 18px; height: 18px; flex: none; }
-button.google.loading { animation: blink 1.2s ease-in-out infinite; }
-#signOut { margin-top: 12px; }
+
+
+/* ---------- Bienvenida: crear cuenta ---------- */
+
+.welcome {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  overflow-y: auto;
+  background: rgba(8, 9, 12, 0.82);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.4s var(--ease), visibility 0s 0.4s;
+}
+.welcome.show { opacity: 1; visibility: visible; transition-delay: 0s; }
+.welcome-card {
+  width: min(440px, 100%);
+  padding: 26px 26px 24px;
+  background: var(--card);
+  border: 1px solid var(--line-strong);
+  border-radius: 22px;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
+  transform: translateY(24px) scale(0.96);
+  transition: transform 0.6s var(--spring);
+}
+.welcome.show .welcome-card { transform: none; }
+.welcome.show .welcome-card > * { animation: rise 0.5s var(--ease) both; }
+.welcome.show .welcome-card > :nth-child(2) { animation-delay: 60ms; }
+.welcome.show .welcome-card > :nth-child(3) { animation-delay: 100ms; }
+.welcome.show .welcome-card > :nth-child(4) { animation-delay: 140ms; }
+.welcome.show .welcome-card > :nth-child(n+6) { animation-delay: 180ms; }
+.welcome-logo { width: 64px; margin-bottom: 10px; }
+.welcome-card h2 { margin: 0; font-size: 22px; }
+.welcome-photo { display: flex; align-items: center; gap: 16px; margin: 18px 0 6px; }
+.welcome-photo > div { display: flex; flex-direction: column; min-width: 0; }
+.avatar.big { width: 84px; height: 84px; font-size: 32px; }
+.form-error { min-height: 20px; margin: 14px 0 10px; color: #ff8a6d; font-size: 13px; }
+.form-error:not(:empty) { animation: shake 0.4s; }
+@keyframes shake { 20%, 60% { transform: translateX(-5px); } 40%, 80% { transform: translateX(5px); } }
+.text.invalid { border-color: #ff8a6d; box-shadow: 0 0 0 3px rgba(255, 138, 109, 0.18); }
+button.danger.spaced-top { margin-top: 22px; }
