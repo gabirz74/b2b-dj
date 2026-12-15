@@ -50,6 +50,7 @@ let call = null; // audio con el amigo
 let hosting = false;
 let lastStats = null;
 let friendName = '';
+let friendPhoto = '';
 
 const gainFor = (value) => (value / 100) ** 2;
 
@@ -189,6 +190,7 @@ function renderPeople() {
   $('friendName').textContent = friendDisplay();
   $('friendLabel').textContent = friendDisplay();
   $('friendInitial').textContent = !present ? '?' : friendName ? initialOf(friendName) : '♪';
+  showPhoto($('friendImg'), $('friendOrb'), present ? friendPhoto : '');
   $('friendOrb').dataset.present = String(present);
   $('muteFriend').disabled = !present;
   const chatReady = Boolean(link?.open);
@@ -288,6 +290,10 @@ function joinRoom(code) {
   });
 }
 
+function sendHello() {
+  sendLink({ t: 'hello', name: clean(pref('name'), 24), photo: pref('photo') || '' });
+}
+
 function sendLink(message) {
   if (link?.open) link.send(message);
 }
@@ -295,7 +301,7 @@ function sendLink(message) {
 function useLink(conn) {
   link = conn;
   const hello = () => {
-    conn.send({ t: 'hello', name: clean(pref('name'), 24) });
+    sendHello();
     renderPeople();
   };
   if (conn.open) hello(); else conn.on('open', hello);
@@ -307,6 +313,7 @@ function handleData(data) {
   if (!data || typeof data !== 'object') return;
   if (data.t === 'hello') {
     friendName = clean(data.name, 24);
+    friendPhoto = B2BLib.isValidPhoto(data.photo) ? data.photo : '';
     renderPeople();
   } else if (data.t === 'chat') {
     const text = clean(data.text, 500);
@@ -368,6 +375,7 @@ function dropFriend() {
   call = null;
   link = null;
   friendName = '';
+  friendPhoto = '';
   oldCall?.close();
   oldLink?.close();
   friendSource?.disconnect();
@@ -528,9 +536,9 @@ let nameTimer;
 $('name').value = pref('name');
 $('name').addEventListener('input', () => {
   save('name', clean($('name').value, 24));
-  renderPeople();
+  renderProfile();
   clearTimeout(nameTimer);
-  nameTimer = setTimeout(() => sendLink({ t: 'hello', name: pref('name') }), 300);
+  nameTimer = setTimeout(sendHello, 300);
 });
 
 for (const key of ['chime', 'onTop', 'updates']) {
@@ -564,22 +572,156 @@ async function checkUpdate({ quiet }) {
 }
 $('checkUpdate').addEventListener('click', () => checkUpdate({ quiet: false }));
 
+// Se queda la cuenta, el nombre y la foto. No se recarga la página: la app bloquea cualquier navegación.
+const PROFILE_KEYS = ['name', 'photo', 'google'];
+
+function resetSettings() {
+  for (const key of Object.keys(settings)) if (!PROFILE_KEYS.includes(key)) delete settings[key];
+  localStorage.setItem('b2b', JSON.stringify(settings));
+  for (const key of ['chime', 'onTop', 'updates']) $(key).checked = DEFAULTS[key];
+  bridge?.setAlwaysOnTop(DEFAULTS.onTop);
+  qualityControl.set(DEFAULTS.quality);
+  tuneSender();
+  sliders.friend.set(100);
+  sliders.monitor.set(0);
+  sliders.buffer.set(0);
+  refreshDevices();
+}
+
 let resetTimer;
+function disarmReset() {
+  clearTimeout(resetTimer);
+  $('reset').classList.remove('confirm');
+  $('reset').textContent = 'Restablecer ajustes';
+}
+
 $('reset').addEventListener('click', () => {
-  if (!$('reset').classList.contains('confirm')) {
-    $('reset').classList.add('confirm');
-    $('reset').textContent = '¿Seguro? Pulsa otra vez';
-    resetTimer = setTimeout(() => {
-      $('reset').classList.remove('confirm');
-      $('reset').textContent = 'Restablecer ajustes';
-    }, 3500);
+  if ($('reset').classList.contains('confirm')) {
+    disarmReset();
+    resetSettings();
+    notify('Ajustes restablecidos.', 'ok');
     return;
   }
-  clearTimeout(resetTimer);
-  leave();
-  localStorage.removeItem('b2b');
-  location.reload();
+  $('reset').classList.add('confirm');
+  $('reset').textContent = '¿Seguro? Pulsa otra vez';
+  resetTimer = setTimeout(disarmReset, 3500);
 });
+
+// ---------- Perfil: foto y cuenta de Google ----------
+
+function showPhoto(img, orb, src) {
+  if (src) img.src = src; else img.removeAttribute('src');
+  img.hidden = !src;
+  orb?.classList.toggle('has-photo', Boolean(src));
+}
+
+function renderProfile() {
+  const photo = pref('photo');
+  const signedIn = Boolean(pref('google'));
+  showPhoto($('avatarImg'), null, photo);
+  showPhoto($('meImg'), $('meOrb'), photo);
+  $('avatarInitial').textContent = initialOf(myName());
+  $('avatarInitial').hidden = Boolean(photo);
+  $('photoRemove').disabled = !photo;
+  $('googleBtn').hidden = signedIn;
+  $('signOut').hidden = !signedIn;
+  $('accountTitle').textContent = signedIn ? myName() : 'Sin cuenta';
+  $('accountSub').textContent = signedIn ? 'Conectado con Google' : 'Inicia sesión para usar tu nombre y tu foto de Google.';
+  renderPeople();
+}
+
+const loadImage = (src) => new Promise((resolve, reject) => {
+  const img = new Image();
+  img.onload = () => resolve(img);
+  img.onerror = () => reject(new Error('No se puede leer la imagen.'));
+  img.src = src;
+});
+
+// Recorta al centro y reduce a 160 px: pesa poco y se envía rápido.
+async function shrinkPhoto(src) {
+  const img = await loadImage(src);
+  const side = Math.min(img.naturalWidth, img.naturalHeight);
+  const canvas = document.createElement('canvas');
+  canvas.width = 160;
+  canvas.height = 160;
+  canvas.getContext('2d').drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, 160, 160);
+  return canvas.toDataURL('image/jpeg', 0.85);
+}
+
+function setPhoto(dataUrl) {
+  save('photo', dataUrl);
+  renderProfile();
+  sendHello();
+}
+
+$('avatarBtn').addEventListener('click', () => $('photoFile').click());
+$('photoPick').addEventListener('click', () => $('photoFile').click());
+$('photoRemove').addEventListener('click', () => setPhoto(''));
+$('photoFile').addEventListener('change', async () => {
+  const file = $('photoFile').files[0];
+  $('photoFile').value = '';
+  if (!file) return;
+  if (file.size > 10 * 1024 * 1024) return notify('La imagen pesa demasiado (máximo 10 MB).', 'error');
+  try {
+    const src = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error('No se puede leer el archivo.'));
+      reader.readAsDataURL(file);
+    });
+    setPhoto(await shrinkPhoto(src));
+    return notify('Foto actualizada.', 'ok');
+  } catch {
+    return notify('No se ha podido usar esa imagen. Prueba con una PNG, JPG o WebP.', 'error');
+  }
+});
+
+const GOOGLE_ERRORS = {
+  cancelled: 'Has cancelado el inicio de sesión.',
+  timeout: 'Se ha agotado el tiempo. Vuelve a pulsar el botón e inicia sesión en el navegador.',
+  busy: 'Ya hay un inicio de sesión en marcha.',
+  'not-configured': 'El inicio de sesión con Google no está configurado en esta versión.',
+};
+
+$('googleBtn').addEventListener('click', async () => {
+  const label = $('googleBtn').querySelector('span');
+  $('googleBtn').disabled = true;
+  $('googleBtn').classList.add('loading');
+  label.textContent = 'Esperando al navegador…';
+  const result = await bridge.googleSignIn();
+  $('googleBtn').disabled = false;
+  $('googleBtn').classList.remove('loading');
+  label.textContent = 'Continuar con Google';
+  if (!result.ok) return notify(GOOGLE_ERRORS[result.error] || 'No se ha podido iniciar sesión con Google.', 'error');
+
+  save('google', true);
+  if (result.name) {
+    save('name', clean(result.name, 24));
+    $('name').value = pref('name');
+  }
+  if (result.photo) {
+    try {
+      save('photo', await shrinkPhoto(result.photo));
+    } catch {
+      // Sin foto de Google: se conserva la que hubiera.
+    }
+  }
+  renderProfile();
+  sendHello();
+  return notify(`Hola, ${myName()}.`, 'ok');
+});
+
+$('signOut').addEventListener('click', () => {
+  save('google', false);
+  renderProfile();
+  notify('Has cerrado sesión. Tu nombre y tu foto se quedan en este equipo.', 'info');
+});
+
+async function setupGoogle() {
+  const ready = Boolean(bridge && await bridge.googleAvailable());
+  $('googleBtn').disabled = !ready;
+  $('googleHint').textContent = ready ? '' : (bridge ? 'El inicio de sesión con Google no está configurado en esta versión.' : 'El inicio de sesión con Google solo está en la app de escritorio.');
+}
 
 // ---------- Controles principales ----------
 
@@ -594,11 +736,14 @@ function bindSlider(id, apply, format) {
   input.addEventListener('input', () => { update(); save(id, Number(input.value)); });
   fill();
   update();
+  return { set(value) { input.value = value; fill(); update(); } };
 }
 
-bindSlider('friend', applyGains, (v) => `${v} %`);
-bindSlider('monitor', applyGains, (v) => `${v} %`);
-bindSlider('buffer', applyBuffer, (v) => (v ? `${v} ms` : 'Auto'));
+const sliders = {
+  friend: bindSlider('friend', applyGains, (v) => `${v} %`),
+  monitor: bindSlider('monitor', applyGains, (v) => `${v} %`),
+  buffer: bindSlider('buffer', applyBuffer, (v) => (v ? `${v} ms` : 'Auto')),
+};
 
 B2BUI.enhanceSelect($('input'));
 B2BUI.enhanceSelect($('output'));
@@ -684,7 +829,8 @@ setInterval(updateStats, 1000);
 
 async function start() {
   refreshControls();
-  renderPeople();
+  renderProfile();
+  setupGoogle();
   showRoom('');
   try {
     // Sin permiso, el sistema no da los nombres de los dispositivos.

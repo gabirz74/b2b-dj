@@ -13,7 +13,10 @@ const devices = [
 ];
 
 window.__bridge = { onTop: null };
+const PIXEL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==';
 window.b2b = {
+  googleAvailable: async () => true,
+  googleSignIn: async () => ({ ok: true, name: 'Lucía Pérez', photo: PIXEL }),
   getVersion: async () => '0.0.0-test',
   setAlwaysOnTop: async (on) => { window.__bridge.onTop = on; },
   checkUpdate: async () => ({ current: '0.0.0-test', none: true }),

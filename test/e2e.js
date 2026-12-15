@@ -110,6 +110,32 @@ async function main() {
   assert.strictEqual(await host.run(`document.getElementById('output').value`), 'flx', 'salida por defecto');
   console.log('ok  elige solo BlackHole de entrada y la FLX4 de salida');
 
+  // Restablecer ajustes: el segundo clic tiene que hacer efecto y no tocar el perfil.
+  await host.run(`document.getElementById('settingsBtn').click()`);
+  await host.run(`{
+    for (const [id, value] of [['buffer', 120], ['monitor', 40]]) { const el = document.getElementById(id); el.value = value; el.dispatchEvent(new Event('input')); }
+    document.getElementById('chime').click();
+    document.querySelector('input[name="quality"][value="ahorro"]').click();
+    const field = document.getElementById('name'); field.value = 'Marta'; field.dispatchEvent(new Event('input'));
+  }`);
+  await host.click('reset');
+  assert.strictEqual(await host.run(`document.getElementById('reset').classList.contains('confirm')`), true, 'primer clic pide confirmar');
+  assert.strictEqual(await host.run(`document.getElementById('monitor').value`), '40', 'el primer clic no cambia nada');
+  await host.click('reset');
+  const after = await host.run(`({
+    buffer: document.getElementById('bufferValue').textContent,
+    monitor: document.getElementById('monitor').value,
+    chime: document.getElementById('chime').checked,
+    quality: document.querySelector('input[name="quality"]:checked').value,
+    name: document.getElementById('name').value,
+    saved: Object.keys(JSON.parse(localStorage.getItem('b2b'))).sort().join(','),
+    label: document.getElementById('reset').textContent,
+  })`);
+  assert.deepStrictEqual(after, { buffer: 'Auto', monitor: '0', chime: true, quality: 'alta', name: 'Marta', saved: 'name', label: 'Restablecer ajustes' });
+  await host.run(`document.querySelector('#settings [data-close]').click()`);
+  await host.run(`{ const field = document.getElementById('name'); field.value = ''; field.dispatchEvent(new Event('input')); }`);
+  console.log('ok  restablecer ajustes funciona al segundo clic y conserva el perfil');
+
   await host.click('create');
   await until('código de sala', async () => (await host.text('roomCode')).length === 8);
   const code = await host.text('roomCode');
@@ -158,6 +184,33 @@ async function main() {
   assert.strictEqual(await host.text('chatBadge'), '1');
   await shot(guest, 'chat');
   console.log('ok  el chat funciona y no interpreta HTML');
+
+  // Cuenta de Google y foto de perfil: se ven en los dos lados.
+  await host.run(`document.getElementById('settingsBtn').click()`);
+  await host.click('googleBtn');
+  await until('sesión iniciada', async () => (await host.text('accountTitle')) === 'Lucía Pérez');
+  assert.strictEqual(await host.run(`document.getElementById('googleBtn').hidden && !document.getElementById('signOut').hidden`), true);
+  await until('el amigo ve nombre y foto', () => guest.run(`document.getElementById('friendName').textContent === 'Lucía Pérez' && !document.getElementById('friendImg').hidden && document.getElementById('friendOrb').classList.contains('has-photo')`));
+  console.log('ok  iniciar sesión con Google pone nombre y foto, y los ve el otro lado');
+
+  await host.run(`(async () => {
+    const canvas = document.createElement('canvas'); canvas.width = 400; canvas.height = 250;
+    const g = canvas.getContext('2d'); g.fillStyle = '#e44'; g.fillRect(0, 0, 400, 250); g.fillStyle = '#4e4'; g.fillRect(100, 0, 200, 250);
+    const blob = await new Promise((r) => canvas.toBlob(r, 'image/png'));
+    const transfer = new DataTransfer(); transfer.items.add(new File([blob], 'foto.png', { type: 'image/png' }));
+    const input = document.getElementById('photoFile'); input.files = transfer.files; input.dispatchEvent(new Event('change'));
+  })()`);
+  await until('foto recortada', () => host.run(`JSON.parse(localStorage.getItem('b2b')).photo.startsWith('data:image/jpeg')`));
+  const size = await host.run(`(async () => { const i = new Image(); i.src = JSON.parse(localStorage.getItem('b2b')).photo; await i.decode(); return [i.width, i.height, JSON.parse(localStorage.getItem('b2b')).photo.length]; })()`);
+  assert.deepStrictEqual(size.slice(0, 2), [160, 160], 'la foto se recorta cuadrada');
+  assert.ok(size[2] < 40000, 'la foto pesa poco');
+  await shot(host, 'account');
+  await host.click('photoRemove');
+  await until('el amigo ya no ve foto', () => guest.run(`document.getElementById('friendImg').hidden`));
+  await host.click('signOut');
+  await until('sesión cerrada', async () => (await host.text('accountTitle')) === 'Sin cuenta');
+  await host.run(`document.querySelector('#settings [data-close]').click()`);
+  console.log('ok  se puede subir, recortar y quitar la foto, y cerrar sesión');
 
   await host.click('muteMe');
   assert.strictEqual(await host.run(`document.getElementById('muteMe').getAttribute('aria-pressed')`), 'true');

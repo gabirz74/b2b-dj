@@ -4,6 +4,7 @@ const path = require('node:path');
 const { app, BrowserWindow, ipcMain, nativeTheme, net, powerSaveBlocker, session, shell, systemPreferences } = require('electron');
 const pkg = require('../package.json');
 const { isNewer } = require('./lib.js');
+const { createGoogleAuth } = require('./google-auth.js');
 
 const ALLOWED = new Set(['media', 'speaker-selection', 'clipboard-sanitized-write']);
 
@@ -15,6 +16,22 @@ function repoSlug() {
   const raw = typeof pkg.repository === 'string' ? pkg.repository : pkg.repository?.url || '';
   return raw.match(/(?:github\.com[/:])?([\w.-]+\/[\w.-]+?)(?:\.git)?$/)?.[1] || '';
 }
+
+// Credenciales de Google (no se suben al repositorio; ver README). Sin ellas el botón se desactiva.
+function loadGoogleConfig() {
+  try {
+    return require('./google-config.json');
+  } catch {
+    return {};
+  }
+}
+
+const googleAuth = createGoogleAuth({
+  config: loadGoogleConfig(),
+  openBrowser: (url) => shell.openExternal(url),
+  fetchImpl: (...args) => net.fetch(...args),
+});
+let signingIn = false;
 
 function createWindow() {
   const win = new BrowserWindow({
@@ -42,6 +59,20 @@ function createWindow() {
 
 function registerIpc() {
   ipcMain.handle('b2b:version', () => app.getVersion());
+
+  ipcMain.handle('b2b:google-available', () => googleAuth.available());
+
+  ipcMain.handle('b2b:google-sign-in', async () => {
+    if (signingIn) return { ok: false, error: 'busy' };
+    signingIn = true;
+    try {
+      return { ok: true, ...(await googleAuth.signIn()) };
+    } catch (err) {
+      return { ok: false, error: err.code || 'failed' };
+    } finally {
+      signingIn = false;
+    }
+  });
 
   ipcMain.handle('b2b:always-on-top', (event, on) => {
     BrowserWindow.fromWebContents(event.sender)?.setAlwaysOnTop(Boolean(on), 'floating');

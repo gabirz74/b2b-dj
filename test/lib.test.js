@@ -40,6 +40,16 @@ test('compara versiones número a número', () => {
   assert.ok(!lib.isNewer('0.1.9', '0.2.0'));
 });
 
+test('solo acepta fotos incrustadas pequeñas y de formatos seguros', () => {
+  const ok = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';
+  assert.ok(lib.isValidPhoto(ok));
+  assert.ok(!lib.isValidPhoto('https://ejemplo.com/foto.jpg'));
+  assert.ok(!lib.isValidPhoto('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4='));
+  assert.ok(!lib.isValidPhoto('data:image/jpeg;base64,AAAA" onerror="x'));
+  assert.ok(!lib.isValidPhoto(`data:image/png;base64,${'A'.repeat(40001)}`));
+  assert.ok(!lib.isValidPhoto(42));
+});
+
 test('salida: FLX4 en Mac, salida del PC en Windows, nunca el cable', () => {
   const outputs = [
     device('audiooutput', 'default', 'Default - CABLE Input (VB-Audio Virtual Cable)'),

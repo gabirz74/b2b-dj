@@ -65,7 +65,11 @@ const B2BLib = (() => {
     return false;
   }
 
-  return { isNewer, ALPHABET, CODE_LENGTH, makeRoomCode, normalizeCode, tuneOpus, isVirtualCable, isLoopRisk, defaultInput, defaultOutput };
+  // Solo imágenes pequeñas JPEG, PNG o WebP incrustadas; nunca una dirección web ni un SVG.
+  const PHOTO_PATTERN = /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/;
+  const isValidPhoto = (value) => typeof value === 'string' && value.length <= 40000 && PHOTO_PATTERN.test(value);
+
+  return { isValidPhoto, isNewer, ALPHABET, CODE_LENGTH, makeRoomCode, normalizeCode, tuneOpus, isVirtualCable, isLoopRisk, defaultInput, defaultOutput };
 })();
 
 if (typeof module !== 'undefined') module.exports = B2BLib;
