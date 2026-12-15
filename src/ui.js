@@ -186,6 +186,7 @@ const B2BUI = (() => {
       input.style.setProperty('--fill', `${((Number(input.value) - Number(input.min)) / span) * 100}%`);
     };
     input.addEventListener('input', fill);
+    input.addEventListener('b2b-fill', fill);
     fill();
     return fill;
   }
@@ -246,5 +247,124 @@ const B2BUI = (() => {
     el.remove();
   }
 
-  return { icon, mountLogos, enhanceSelect, createPanel, segmented, paintRange, toast, splash, wait };
+  // ---------- Recorte de foto: se mueve y se acerca dentro de un círculo ----------
+
+  const CROP = { canvas: 320, margin: 16, output: 160 };
+  CROP.box = CROP.canvas - CROP.margin * 2; // lado del cuadrado que contiene el círculo
+
+  function cropPhoto(img) {
+    const root = document.getElementById('cropper');
+    const frame = document.getElementById('cropFrame');
+    const canvas = document.getElementById('cropCanvas');
+    const zoomInput = document.getElementById('cropZoom');
+    const g = canvas.getContext('2d');
+    const cover = CROP.box / Math.min(img.naturalWidth, img.naturalHeight);
+    let zoom = 1;
+    let x = 0;
+    let y = 0;
+
+    const scale = () => cover * zoom;
+    const clamp = () => {
+      x = Math.min(CROP.margin, Math.max(CROP.margin + CROP.box - img.naturalWidth * scale(), x));
+      y = Math.min(CROP.margin, Math.max(CROP.margin + CROP.box - img.naturalHeight * scale(), y));
+    };
+    const draw = () => {
+      g.setTransform(canvas.width / CROP.canvas, 0, 0, canvas.height / CROP.canvas, 0, 0);
+      g.fillStyle = '#0c0d11';
+      g.fillRect(0, 0, CROP.canvas, CROP.canvas);
+      g.drawImage(img, x, y, img.naturalWidth * scale(), img.naturalHeight * scale());
+    };
+    const center = CROP.margin + CROP.box / 2;
+    const setZoom = (value) => {
+      const imgX = (center - x) / scale();
+      const imgY = (center - y) / scale();
+      zoom = Math.min(4, Math.max(1, value));
+      x = center - imgX * scale();
+      y = center - imgY * scale();
+      clamp();
+      zoomInput.value = String(Math.round(zoom * 100));
+      zoomInput.dispatchEvent(new Event('b2b-fill'));
+      document.getElementById('cropZoomValue').textContent = `${Math.round(zoom * 100)} %`;
+      draw();
+    };
+
+    // Empieza centrada.
+    x = center - (img.naturalWidth * cover) / 2;
+    y = center - (img.naturalHeight * cover) / 2;
+    clamp();
+    zoomInput.value = '100';
+    zoomInput.dispatchEvent(new Event('b2b-fill'));
+    document.getElementById('cropZoomValue').textContent = '100 %';
+    draw();
+
+    // Todo lo demás de la página queda inactivo mientras se recorta.
+    const others = [...document.body.children].filter((el) => el !== root && el.tagName !== 'SCRIPT' && el.tagName !== 'TEMPLATE');
+    const before = new Map(others.map((el) => [el, el.inert]));
+    const opener = document.activeElement;
+    others.forEach((el) => { el.inert = true; });
+    root.inert = false;
+    root.setAttribute('aria-hidden', 'false');
+    root.classList.add('show');
+    frame.focus({ preventScroll: true });
+
+    return new Promise((resolve) => {
+      const listeners = [];
+      const on = (target, type, handler, options) => { target.addEventListener(type, handler, options); listeners.push(() => target.removeEventListener(type, handler, options)); };
+
+      const finish = (result) => {
+        listeners.forEach((off) => off());
+        root.classList.remove('show');
+        root.setAttribute('aria-hidden', 'true');
+        root.inert = true;
+        before.forEach((state, el) => { el.inert = state; });
+        opener?.focus?.({ preventScroll: true });
+        resolve(result);
+      };
+
+      const save = () => {
+        const out = document.createElement('canvas');
+        out.width = CROP.output;
+        out.height = CROP.output;
+        const side = CROP.box / scale();
+        out.getContext('2d').drawImage(img, (CROP.margin - x) / scale(), (CROP.margin - y) / scale(), side, side, 0, 0, CROP.output, CROP.output);
+        finish(out.toDataURL('image/jpeg', 0.85));
+      };
+
+      let drag = null;
+      on(frame, 'pointerdown', (e) => { drag = { id: e.pointerId, x: e.clientX, y: e.clientY }; frame.setPointerCapture(e.pointerId); });
+      on(frame, 'pointermove', (e) => {
+        if (!drag || e.pointerId !== drag.id) return;
+        const ratio = CROP.canvas / frame.getBoundingClientRect().width;
+        x += (e.clientX - drag.x) * ratio;
+        y += (e.clientY - drag.y) * ratio;
+        drag.x = e.clientX;
+        drag.y = e.clientY;
+        clamp();
+        draw();
+      });
+      on(frame, 'pointerup', () => { drag = null; });
+      on(frame, 'pointercancel', () => { drag = null; });
+      on(frame, 'wheel', (e) => { e.preventDefault(); setZoom(zoom * (e.deltaY < 0 ? 1.08 : 1 / 1.08)); }, { passive: false });
+      on(frame, 'keydown', (e) => {
+        const step = e.shiftKey ? 32 : 8;
+        const moves = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+        if (moves[e.key]) {
+          e.preventDefault();
+          x += moves[e.key][0];
+          y += moves[e.key][1];
+          clamp();
+          draw();
+        } else if (e.key === 'Enter') {
+          e.preventDefault();
+          save();
+        }
+      });
+      on(zoomInput, 'input', () => setZoom(Number(zoomInput.value) / 100));
+      on(document.getElementById('cropSave'), 'click', save);
+      on(document.getElementById('cropCancel'), 'click', () => finish(''));
+      on(root, 'keydown', (e) => { if (e.key === 'Escape') finish(''); });
+    });
+  }
+
+  return { cropPhoto, icon, mountLogos, enhanceSelect, createPanel, segmented, paintRange, toast, splash, wait };
 })();

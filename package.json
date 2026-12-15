@@ -1,7 +1,7 @@
 {
   "name": "b2b-dj",
   "productName": "B2B DJ",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Back-to-back online entre dos DJs",
   "main": "src/main.js",
   "private": true,

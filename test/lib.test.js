@@ -51,7 +51,7 @@ test('solo acepta fotos incrustadas pequeñas y de formatos seguros', () => {
 });
 
 test('el nombre de usuario admite letras, números, punto, guion y guion bajo', () => {
-  assert.strictEqual(lib.normalizeUsername('  @gabi_dj '), 'gabi_dj');
+  assert.strictEqual(lib.normalizeUsername('  @alex_dj '), 'alex_dj');
   for (const ok of ['dj.ana', 'ana-01', 'Ana_Dj', '@abc', 'a'.repeat(20)]) assert.ok(lib.isValidUsername(ok), ok);
   for (const bad of ['ab', 'a'.repeat(21), 'con espacio', 'ñandú', 'a<b>c', '', '@@']) assert.ok(!lib.isValidUsername(bad), bad);
 });

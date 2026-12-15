@@ -2,13 +2,13 @@
 
 Back-to-back online entre dos DJs. Cada uno pincha con su Rekordbox y la app envía el audio al otro, directo entre los dos ordenadores.
 
-## Qué hace (versión 0.4)
+## Qué hace (versión 0.5)
 
 - Sala con código de 8 caracteres; entran dos personas.
 - Audio en estéreo con Opus, sin procesar (sin cancelación de eco ni compresión de voz).
 - Volumen de tu amigo y monitor de tu propia música.
 - Retraso estimado, ping, cortes, calidad de la conexión y ajuste del búfer.
-- Cuenta local con nombre, nombre de usuario y foto opcional.
+- Perfil con nombre, nombre de usuario y foto opcional.
 - Chat, silenciarte o silenciar a tu amigo y sonido al conectar.
 - Calidad del audio (alta, normal o ahorro) y ventana siempre encima.
 - Aviso de versiones nuevas.
@@ -42,17 +42,17 @@ Las apps no están firmadas porque eso cuesta dinero cada año.
 
 Uno pulsa **Crear sala** y pasa el código. El otro lo escribe y pulsa **Entrar**.
 
-## Cuenta
+## Perfil
 
-La primera vez que abres la app te pide crear una cuenta:
+La primera vez que abres la app te pide crear tu perfil:
 
 - **Nombre:** así te llama la app. Tu amigo no lo ve.
 - **Nombre de usuario:** lo que ve tu amigo, de 3 a 20 letras, números, punto, guion o guion bajo.
-- **Foto de perfil:** opcional.
+- **Foto de perfil:** opcional. Al elegirla puedes moverla y acercarla dentro de un círculo.
 
-La cuenta se guarda solo en tu ordenador. No hay contraseña ni servidor, así que el nombre de usuario
+El perfil se guarda solo en tu ordenador. No hay contraseña ni servidor, así que el nombre de usuario
 no es único en el mundo y no está verificado: es lo que cada uno escribe. Puedes cambiarlo todo o borrar
-la cuenta desde Ajustes.
+el perfil desde Ajustes.
 
 ## Desarrollo
 

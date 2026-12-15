@@ -170,7 +170,7 @@
   <div id="welcome" class="welcome" role="dialog" aria-modal="true" aria-labelledby="welcomeTitle" aria-hidden="true" inert>
     <form id="welcomeForm" class="welcome-card" novalidate>
       <div data-logo class="welcome-logo"></div>
-      <h2 id="welcomeTitle">Crea tu cuenta</h2>
+      <h2 id="welcomeTitle">Crea tu perfil</h2>
       <p class="hint">Solo tarda un momento. Se guarda en este ordenador.</p>
 
       <div class="welcome-photo">
@@ -190,16 +190,35 @@
       <input id="welcomeFile" type="file" accept="image/png,image/jpeg,image/webp" hidden>
 
       <label for="welcomeName">Tu nombre</label>
-      <input id="welcomeName" class="text" maxlength="24" autocomplete="off" spellcheck="false" placeholder="Por ejemplo, Gabi">
+      <input id="welcomeName" class="text" maxlength="24" autocomplete="off" spellcheck="false" placeholder="Por ejemplo, Alex">
       <p class="hint">Así te llamará la app.</p>
 
       <label for="welcomeUser">Nombre de usuario</label>
-      <input id="welcomeUser" class="text" maxlength="21" autocomplete="off" spellcheck="false" placeholder="Por ejemplo, gabi_dj">
+      <input id="welcomeUser" class="text" maxlength="21" autocomplete="off" spellcheck="false" placeholder="Por ejemplo, alex_dj">
       <p class="hint">Es lo que verá tu amigo. De 3 a 20 letras, números, punto, guion o guion bajo.</p>
 
       <p id="welcomeError" class="form-error" role="alert"></p>
-      <button class="primary" type="submit">Crear cuenta</button>
+      <button class="primary" type="submit">Guardar perfil</button>
     </form>
+  </div>
+
+  <div id="cropper" class="cropper" role="dialog" aria-modal="true" aria-labelledby="cropTitle" aria-hidden="true" inert>
+    <div class="crop-card">
+      <h2 id="cropTitle">Coloca tu foto</h2>
+      <p class="hint">Arrastra la foto para moverla y usa el zoom para acercarla. Lo que queda dentro del círculo es lo que verá tu amigo.</p>
+      <div id="cropFrame" class="crop-frame" tabindex="0" role="application" aria-label="Zona de recorte: arrastra o usa las flechas para mover la foto">
+        <canvas id="cropCanvas" width="640" height="640"></canvas>
+      </div>
+      <div class="slider crop-zoom">
+        <label for="cropZoom">Zoom</label>
+        <input id="cropZoom" type="range" min="100" max="400" value="100">
+        <output id="cropZoomValue">100 %</output>
+      </div>
+      <div class="crop-actions">
+        <button id="cropCancel" type="button" class="quiet">Cancelar</button>
+        <button id="cropSave" type="button" class="primary">Usar esta foto</button>
+      </div>
+    </div>
   </div>
 
   <div id="scrim"></div>
@@ -210,15 +229,15 @@
       <button class="icon-btn" type="button" data-close aria-label="Cerrar los ajustes"><svg class="i"><use href="#i-x"/></svg></button>
     </header>
     <div class="panel-body">
-      <h3>Cuenta</h3>
-      <div class="account">
+      <h3>Perfil</h3>
+      <div class="profile-card">
         <button id="avatarBtn" class="avatar" type="button" aria-label="Cambiar la foto de perfil">
           <img id="avatarImg" alt="" hidden><span id="avatarInitial">T</span>
           <span class="avatar-edit"><svg class="i"><use href="#i-camera"/></svg></span>
         </button>
-        <div class="account-info">
-          <strong id="accountTitle">Tú</strong>
-          <span id="accountSub"></span>
+        <div class="profile-info">
+          <strong id="profileTitle">Tú</strong>
+          <span id="profileSub"></span>
         </div>
       </div>
       <input id="photoFile" type="file" accept="image/png,image/jpeg,image/webp" hidden>
@@ -232,8 +251,8 @@
       <label for="username">Nombre de usuario</label>
       <input id="username" class="text" maxlength="21" autocomplete="off" spellcheck="false">
       <p class="hint" id="usernameHint">Es lo que ve tu amigo, junto a tu foto.</p>
-      <button id="deleteAccount" type="button" class="danger spaced-top">Borrar mi cuenta</button>
-      <p class="hint">Se borra de este ordenador. No hay servidor: tu cuenta solo existe aquí.</p>
+      <button id="deleteProfile" type="button" class="danger spaced-top">Borrar mi perfil</button>
+      <p class="hint">Se borra de este ordenador. No hay servidor: tu perfil solo existe aquí.</p>
 
       <h3>Sonido</h3>
       <label class="switch"><input id="chime" type="checkbox" role="switch"><span class="track"><span class="thumb"></span></span><span>Sonido al conectar</span></label>

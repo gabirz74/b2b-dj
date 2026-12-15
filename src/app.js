@@ -575,7 +575,7 @@ async function checkUpdate({ quiet }) {
 }
 $('checkUpdate').addEventListener('click', () => checkUpdate({ quiet: false }));
 
-// Se queda la cuenta (nombre, usuario y foto). No se recarga la página: la app bloquea cualquier navegación.
+// Se queda el perfil (nombre, usuario y foto). No se recarga la página: la app bloquea cualquier navegación.
 const PROFILE_KEYS = ['profile'];
 
 function resetSettings() {
@@ -610,7 +610,7 @@ $('reset').addEventListener('click', () => {
   resetTimer = setTimeout(disarmReset, 3500);
 });
 
-// ---------- Cuenta local: nombre, usuario y foto ----------
+// ---------- Perfil: nombre, usuario y foto ----------
 
 function showPhoto(img, orb, src) {
   if (src) img.src = src; else img.removeAttribute('src');
@@ -625,8 +625,8 @@ function renderProfile() {
   $('avatarInitial').textContent = initialOf(myName());
   $('avatarInitial').hidden = Boolean(photo);
   $('photoRemove').disabled = !photo;
-  $('accountTitle').textContent = myName();
-  $('accountSub').textContent = myUser() ? `@${myUser()} · así te ve tu amigo` : '';
+  $('profileTitle').textContent = myName();
+  $('profileSub').textContent = myUser() ? `@${myUser()} · así te ve tu amigo` : '';
   renderPeople();
 }
 
@@ -637,18 +637,7 @@ const loadImage = (src) => new Promise((resolve, reject) => {
   img.src = src;
 });
 
-// Recorta al centro y reduce a 160 px: pesa poco y se envía rápido.
-async function shrinkPhoto(src) {
-  const img = await loadImage(src);
-  const side = Math.min(img.naturalWidth, img.naturalHeight);
-  const canvas = document.createElement('canvas');
-  canvas.width = 160;
-  canvas.height = 160;
-  canvas.getContext('2d').drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, 160, 160);
-  return canvas.toDataURL('image/jpeg', 0.85);
-}
-
-// Lee un archivo elegido y devuelve la foto lista, o '' si no se puede usar.
+// Lee el archivo elegido, deja colocarlo dentro del círculo y devuelve la foto de 160 px ('' si se cancela).
 async function readPhoto(input) {
   const file = input.files[0];
   input.value = '';
@@ -664,7 +653,7 @@ async function readPhoto(input) {
       reader.onerror = () => reject(new Error('No se puede leer el archivo.'));
       reader.readAsDataURL(file);
     });
-    return await shrinkPhoto(src);
+    return await B2BUI.cropPhoto(await loadImage(src));
   } catch {
     notify('No se ha podido usar esa imagen. Prueba con una PNG, JPG o WebP.', 'error');
     return '';
@@ -677,7 +666,7 @@ function setPhoto(dataUrl) {
   sendHello();
 }
 
-// --- Ajustes de la cuenta ---
+// --- Ajustes del perfil ---
 
 $('avatarBtn').addEventListener('click', () => $('photoFile').click());
 $('photoPick').addEventListener('click', () => $('photoFile').click());
@@ -690,7 +679,7 @@ $('photoFile').addEventListener('change', async () => {
   }
 });
 
-function syncAccountFields() {
+function syncProfileFields() {
   $('name').value = profile()?.name || '';
   $('username').value = profile()?.username || '';
   $('username').classList.remove('invalid');
@@ -718,18 +707,18 @@ $('username').addEventListener('input', () => {
   clearTimeout(userTimer);
   userTimer = setTimeout(sendHello, 300);
 });
-$('username').addEventListener('change', syncAccountFields);
+$('username').addEventListener('change', syncProfileFields);
 
 let deleteTimer;
 function disarmDelete() {
   clearTimeout(deleteTimer);
-  $('deleteAccount').classList.remove('confirm');
-  $('deleteAccount').textContent = 'Borrar mi cuenta';
+  $('deleteProfile').classList.remove('confirm');
+  $('deleteProfile').textContent = 'Borrar mi perfil';
 }
-$('deleteAccount').addEventListener('click', () => {
-  if (!$('deleteAccount').classList.contains('confirm')) {
-    $('deleteAccount').classList.add('confirm');
-    $('deleteAccount').textContent = '¿Seguro? Pulsa otra vez';
+$('deleteProfile').addEventListener('click', () => {
+  if (!$('deleteProfile').classList.contains('confirm')) {
+    $('deleteProfile').classList.add('confirm');
+    $('deleteProfile').textContent = '¿Seguro? Pulsa otra vez';
     deleteTimer = setTimeout(disarmDelete, 3500);
     return;
   }
@@ -740,12 +729,13 @@ $('deleteAccount').addEventListener('click', () => {
   settingsPanel.close();
   renderProfile();
   openWelcome();
-  notify('Tu cuenta se ha borrado de este ordenador.', 'info');
+  notify('Tu perfil se ha borrado de este ordenador.', 'info');
 });
 
-// --- Pantalla de bienvenida: crear la cuenta ---
+// --- Pantalla de bienvenida: crear el perfil ---
 
 const draft = { photo: '' };
+B2BUI.paintRange($('cropZoom'));
 
 function renderDraftPhoto() {
   showPhoto($('welcomeImg'), null, draft.photo);
@@ -808,7 +798,7 @@ $('welcomeForm').addEventListener('submit', (e) => {
 
   save('profile', { name, username, photo: draft.photo });
   closeWelcome();
-  syncAccountFields();
+  syncProfileFields();
   renderProfile();
   notify(`Te damos la bienvenida, ${name}.`, 'ok');
 });
@@ -940,7 +930,7 @@ async function boot() {
   const started = start();
   await splashDone;
   document.body.classList.replace('booting', 'ready');
-  syncAccountFields();
+  syncProfileFields();
   renderProfile();
   if (!profile()) openWelcome(legacyProfile);
   await started;

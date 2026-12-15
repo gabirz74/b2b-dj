@@ -517,16 +517,16 @@ dd { margin: 0; font-size: 26px; font-weight: 600; font-variant-numeric: tabular
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-delay: 0ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; transition-delay: 0ms !important; }
 }
 
-/* ---------- Fotos de perfil y cuenta ---------- */
+/* ---------- Fotos y datos del perfil ---------- */
 
 .orb .photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: 50%; animation: photo-in 0.6s var(--ease) both; }
 .orb.has-photo .initial { opacity: 0; }
 @keyframes photo-in { from { opacity: 0; transform: scale(1.18); filter: blur(6px); } }
 
-.account { display: flex; align-items: center; gap: 14px; margin: 4px 0 14px; }
-.account-info { display: flex; flex-direction: column; min-width: 0; }
-.account-info strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; }
-.account-info span { color: var(--muted); font-size: 12.5px; }
+.profile-card { display: flex; align-items: center; gap: 14px; margin: 4px 0 14px; }
+.profile-info { display: flex; flex-direction: column; min-width: 0; }
+.profile-info strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; }
+.profile-info span { color: var(--muted); font-size: 12.5px; }
 
 .avatar {
   position: relative;
@@ -559,7 +559,7 @@ dd { margin: 0; font-size: 26px; font-weight: 600; font-variant-numeric: tabular
 
 
 
-/* ---------- Bienvenida: crear cuenta ---------- */
+/* ---------- Bienvenida: crear el perfil ---------- */
 
 .welcome {
   position: fixed;
@@ -601,3 +601,60 @@ dd { margin: 0; font-size: 26px; font-weight: 600; font-variant-numeric: tabular
 @keyframes shake { 20%, 60% { transform: translateX(-5px); } 40%, 80% { transform: translateX(5px); } }
 .text.invalid { border-color: #ff8a6d; box-shadow: 0 0 0 3px rgba(255, 138, 109, 0.18); }
 button.danger.spaced-top { margin-top: 22px; }
+
+/* ---------- Recorte de la foto ---------- */
+
+.cropper {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  overflow-y: auto;
+  background: rgba(8, 9, 12, 0.86);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.3s var(--ease), visibility 0s 0.3s;
+}
+.cropper.show { opacity: 1; visibility: visible; transition-delay: 0s; }
+.crop-card {
+  width: min(380px, 100%);
+  padding: 22px;
+  background: var(--card);
+  border: 1px solid var(--line-strong);
+  border-radius: 22px;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
+  transform: translateY(20px) scale(0.96);
+  transition: transform 0.55s var(--spring);
+}
+.cropper.show .crop-card { transform: none; }
+.crop-card h2 { margin: 0 0 4px; font-size: 20px; }
+.crop-frame {
+  position: relative;
+  width: 320px;
+  max-width: 100%;
+  aspect-ratio: 1;
+  margin: 16px auto 4px;
+  overflow: hidden;
+  background: #0c0d11;
+  border-radius: 16px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.crop-frame:active { cursor: grabbing; }
+.crop-frame canvas { display: block; width: 100%; height: 100%; }
+.crop-frame::after {
+  content: '';
+  position: absolute;
+  inset: 5%;
+  border: 2px solid rgba(255, 255, 255, 0.9);
+  border-radius: 50%;
+  box-shadow: 0 0 0 400px rgba(8, 9, 12, 0.6);
+  pointer-events: none;
+}
+.crop-frame:focus-visible { outline: 2px solid #6ea8fe; outline-offset: 3px; }
+.crop-zoom { grid-template-columns: 52px 1fr 56px; }
+.crop-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
+.crop-actions .primary { width: auto; padding: 9px 20px; font-size: 14px; }

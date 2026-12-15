@@ -100,7 +100,7 @@ async function splashTest() {
 }
 
 // Rellena la pantalla de bienvenida como lo haría una persona.
-async function signUp(side, name, username) {
+async function setUpProfile(side, name, username) {
   await until('bienvenida visible', () => side.run(`document.getElementById('welcome').classList.contains('show')`));
   await side.run(`{
     for (const [id, value] of [['welcomeName', ${JSON.stringify(name)}], ['welcomeUser', ${JSON.stringify(username)}]]) {
@@ -108,13 +108,13 @@ async function signUp(side, name, username) {
     }
     document.getElementById('welcomeForm').requestSubmit();
   }`);
-  await until('cuenta creada', () => side.run(`!document.getElementById('welcome').classList.contains('show') && !document.getElementById('app').inert`));
+  await until('perfil creado', () => side.run(`!document.getElementById('welcome').classList.contains('show') && !document.getElementById('app').inert`));
 }
 
-async function accountTest() {
-  const side = await open('cuenta', '440,880');
+async function profileTest() {
+  const side = await open('perfil', '440,880');
   await until('bienvenida visible', () => side.run(`document.getElementById('welcome').classList.contains('show')`));
-  assert.strictEqual(await side.run(`document.getElementById('app').inert`), true, 'sin cuenta no se puede usar la app');
+  assert.strictEqual(await side.run(`document.getElementById('app').inert`), true, 'sin perfil no se puede usar la app');
   await shot(side, 'welcome');
 
   const submit = async (name, user) => {
@@ -126,48 +126,67 @@ async function accountTest() {
     }`);
     return side.text('welcomeError');
   };
-  assert.match(await submit('', 'gabi_dj'), /nombre/i, 'el nombre es obligatorio');
-  assert.match(await submit('Gabi', 'con espacio'), /usuario/i, 'usuario con espacios no vale');
-  assert.match(await submit('Gabi', 'ab'), /usuario/i, 'usuario demasiado corto no vale');
+  assert.match(await submit('', 'alex_dj'), /nombre/i, 'el nombre es obligatorio');
+  assert.match(await submit('Alex', 'con espacio'), /usuario/i, 'usuario con espacios no vale');
+  assert.match(await submit('Alex', 'ab'), /usuario/i, 'usuario demasiado corto no vale');
   assert.strictEqual(await side.run(`document.getElementById('welcome').classList.contains('show')`), true, 'sigue la bienvenida');
 
-  // La foto es opcional: se crea la cuenta sin ella.
-  assert.strictEqual(await submit('Gabi', '@gabi_dj'), '');
-  await until('cuenta creada', () => side.run(`!document.getElementById('welcome').classList.contains('show')`));
+  // La foto es opcional: se crea el perfil sin ella.
+  assert.strictEqual(await submit('Alex', '@alex_dj'), '');
+  await until('perfil creado', () => side.run(`!document.getElementById('welcome').classList.contains('show')`));
   const saved = await side.run(`JSON.parse(localStorage.getItem('b2b')).profile`);
-  assert.deepStrictEqual(saved, { name: 'Gabi', username: 'gabi_dj', photo: '' });
-  assert.strictEqual(await side.text('myName'), 'Gabi', 'la app te llama por tu nombre');
-  assert.strictEqual(await side.text('accountTitle'), 'Gabi');
-  assert.match(await side.text('accountSub'), /@gabi_dj/);
+  assert.deepStrictEqual(saved, { name: 'Alex', username: 'alex_dj', photo: '' });
+  assert.strictEqual(await side.text('myName'), 'Alex', 'la app te llama por tu nombre');
+  assert.strictEqual(await side.text('profileTitle'), 'Alex');
+  assert.match(await side.text('profileSub'), /@alex_dj/);
   assert.strictEqual(await side.run(`document.getElementById('avatarImg').hidden`), true, 'sin foto se muestra la inicial');
-  console.log('ok  crear la cuenta pide nombre y usuario válidos y deja la foto como opcional');
+  console.log('ok  crear el perfil pide nombre y usuario válidos y deja la foto como opcional');
 
   // El nombre de usuario se valida también al editarlo.
   await side.run(`document.getElementById('settingsBtn').click()`);
   await side.run(`{ const u = document.getElementById('username'); u.value = 'no vale'; u.dispatchEvent(new Event('input')); }`);
-  assert.strictEqual(await side.run(`JSON.parse(localStorage.getItem('b2b')).profile.username`), 'gabi_dj', 'un usuario inválido no se guarda');
-  await side.run(`{ const u = document.getElementById('username'); u.value = 'gabi.live'; u.dispatchEvent(new Event('input')); }`);
-  assert.strictEqual(await side.run(`JSON.parse(localStorage.getItem('b2b')).profile.username`), 'gabi.live');
+  assert.strictEqual(await side.run(`JSON.parse(localStorage.getItem('b2b')).profile.username`), 'alex_dj', 'un usuario inválido no se guarda');
+  await side.run(`{ const u = document.getElementById('username'); u.value = 'alex.live'; u.dispatchEvent(new Event('input')); }`);
+  assert.strictEqual(await side.run(`JSON.parse(localStorage.getItem('b2b')).profile.username`), 'alex.live');
 
-  // Borrar la cuenta: dos clics y vuelve la bienvenida.
-  await side.click('deleteAccount');
+  // Borrar el perfil: dos clics y vuelve la bienvenida.
+  await side.click('deleteProfile');
   assert.strictEqual(await side.run(`!!JSON.parse(localStorage.getItem('b2b')).profile`), true, 'el primer clic solo pide confirmar');
-  await side.click('deleteAccount');
+  await side.click('deleteProfile');
   await until('vuelve la bienvenida', () => side.run(`document.getElementById('welcome').classList.contains('show') && document.getElementById('app').inert`));
   assert.strictEqual(await side.run(`JSON.parse(localStorage.getItem('b2b')).profile`), undefined);
-  console.log('ok  se puede editar el usuario y borrar la cuenta (con confirmación)');
+  console.log('ok  se puede editar el usuario y borrar el perfil (con confirmación)');
+
+  // La bienvenida también deja elegir y colocar la foto.
+  await side.run(`(async () => {
+    const canvas = document.createElement('canvas'); canvas.width = 300; canvas.height = 300;
+    canvas.getContext('2d').fillRect(0, 0, 300, 300);
+    const blob = await new Promise((r) => canvas.toBlob(r, 'image/png'));
+    const transfer = new DataTransfer(); transfer.items.add(new File([blob], 'foto.png', { type: 'image/png' }));
+    const input = document.getElementById('welcomeFile'); input.files = transfer.files; input.dispatchEvent(new Event('change'));
+  })()`);
+  await until('recorte abierto', () => side.run(`document.getElementById('cropper').classList.contains('show')`));
+  await side.click('cropSave');
+  await until('vista previa con foto', () => side.run(`!document.getElementById('welcomeImg').hidden && !document.getElementById('welcomeRemove').disabled`));
+  assert.strictEqual(await side.run(`document.getElementById('welcome').inert`), false, 'la bienvenida vuelve a estar activa');
+  await side.run(`{
+    for (const [id, value] of [['welcomeName', 'Alex'], ['welcomeUser', 'alex_dj']]) { const el = document.getElementById(id); el.value = value; el.dispatchEvent(new Event('input')); }
+    document.getElementById('welcomeForm').requestSubmit();
+  }`);
+  await until('perfil con foto', () => side.run(`JSON.parse(localStorage.getItem('b2b')).profile.photo.startsWith('data:image/jpeg')`));
+  console.log('ok  la bienvenida también permite colocar la foto en el círculo');
   side.win.destroy();
 }
 
 async function main() {
   await splashTest();
-  await accountTest();
+  await profileTest();
 
   const host = await open('host', '440,880');
   const guest = await open('guest', '600,1200');
 
-  await signUp(host, 'Marta', 'marta_dj');
-  await signUp(guest, 'Lucía', 'lucia_dj');
+  await setUpProfile(host, 'Marta', 'marta_dj');
+  await setUpProfile(guest, 'Lucía', 'lucia_dj');
   await until('botón de crear sala activo', () => host.run(`!document.getElementById('create').disabled`));
   assert.strictEqual(await host.run(`document.getElementById('input').value`), 'bh', 'entrada por defecto');
   assert.strictEqual(await host.run(`document.getElementById('output').value`), 'flx', 'salida por defecto');
@@ -250,23 +269,65 @@ async function main() {
   // Foto de perfil: opcional, se recorta y la ve el otro lado.
   await host.run(`document.getElementById('settingsBtn').click()`);
   assert.strictEqual(await guest.run(`document.getElementById('friendImg').hidden`), true, 'sin foto no se muestra ninguna');
-  await host.run(`(async () => {
+  // Imagen de prueba de 400x250: roja, verde (centro) y azul.
+  const pickPhoto = (side, inputId) => side.run(`(async () => {
     const canvas = document.createElement('canvas'); canvas.width = 400; canvas.height = 250;
-    const g = canvas.getContext('2d'); g.fillStyle = '#e44'; g.fillRect(0, 0, 400, 250); g.fillStyle = '#4e4'; g.fillRect(100, 0, 200, 250);
+    const g = canvas.getContext('2d');
+    g.fillStyle = '#e44'; g.fillRect(0, 0, 400, 250); g.fillStyle = '#4e4'; g.fillRect(100, 0, 200, 250); g.fillStyle = '#44e'; g.fillRect(300, 0, 100, 250);
     const blob = await new Promise((r) => canvas.toBlob(r, 'image/png'));
     const transfer = new DataTransfer(); transfer.items.add(new File([blob], 'foto.png', { type: 'image/png' }));
-    const input = document.getElementById('photoFile'); input.files = transfer.files; input.dispatchEvent(new Event('change'));
+    const input = document.getElementById('${inputId}'); input.files = transfer.files; input.dispatchEvent(new Event('change'));
   })()`);
-  await until('foto recortada', () => host.run(`JSON.parse(localStorage.getItem('b2b')).profile.photo.startsWith('data:image/jpeg')`));
-  const size = await host.run(`(async () => { const i = new Image(); const photo = JSON.parse(localStorage.getItem('b2b')).profile.photo; i.src = photo; await i.decode(); return [i.width, i.height, photo.length]; })()`);
-  assert.deepStrictEqual(size.slice(0, 2), [160, 160], 'la foto se recorta cuadrada');
-  assert.ok(size[2] < 40000, 'la foto pesa poco');
+  const crop = (side, script) => side.run(`{
+    const frame = document.getElementById('cropFrame'); const zoom = document.getElementById('cropZoom');
+    ${script}
+  }`);
+  const centerColor = (side, where) => side.run(`(async () => {
+    const photo = ${where};
+    const i = new Image(); i.src = photo; await i.decode();
+    const c = document.createElement('canvas'); c.width = i.width; c.height = i.height;
+    const g = c.getContext('2d'); g.drawImage(i, 0, 0);
+    const [r, gr, b] = g.getImageData(80, 80, 1, 1).data;
+    return { size: [i.width, i.height], r, g: gr, b, length: photo.length };
+  })()`);
+  const savedPhoto = `JSON.parse(localStorage.getItem('b2b')).profile.photo`;
+
+  await pickPhoto(host, 'photoFile');
+  await until('recorte abierto', () => host.run(`document.getElementById('cropper').classList.contains('show')`));
+  assert.strictEqual(await host.run(`document.getElementById('settings').inert && document.getElementById('app').inert`), true, 'el recorte bloquea lo demás');
+  await shot(host, 'crop');
+
+  // Cancelar no cambia nada.
+  await crop(host, `frame.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));`);
+  await until('recorte cerrado', () => host.run(`!document.getElementById('cropper').classList.contains('show')`));
+  assert.strictEqual(await host.run(`JSON.parse(localStorage.getItem('b2b')).profile.photo`), '', 'cancelar no guarda la foto');
+
+  // Sin tocar nada se centra: el centro de la foto es el verde.
+  await pickPhoto(host, 'photoFile');
+  await until('recorte abierto', () => host.run(`document.getElementById('cropper').classList.contains('show')`));
+  await host.click('cropSave');
+  await until('foto guardada', () => host.run(`${savedPhoto}.startsWith('data:image/jpeg')`));
+  let color = await centerColor(host, savedPhoto);
+  assert.deepStrictEqual(color.size, [160, 160], 'la foto sale cuadrada de 160 px');
+  assert.ok(color.length < 40000, 'la foto pesa poco');
+  assert.ok(color.g > color.r + 80 && color.g > color.b + 80, `centrada debería ser verde: ${JSON.stringify(color)}`);
+
+  // Acercando y moviéndola, se puede elegir otra zona (la azul de la derecha).
+  await pickPhoto(host, 'photoFile');
+  await until('recorte abierto', () => host.run(`document.getElementById('cropper').classList.contains('show')`));
+  await crop(host, `zoom.value = 400; zoom.dispatchEvent(new Event('input'));
+    for (let i = 0; i < 60; i += 1) frame.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', shiftKey: true, bubbles: true }));`);
+  await host.click('cropSave');
+  await until('foto movida', async () => (await centerColor(host, savedPhoto)).b > 150);
+  color = await centerColor(host, savedPhoto);
+  assert.ok(color.b > color.r + 80 && color.b > color.g + 80, `movida debería ser azul: ${JSON.stringify(color)}`);
+  assert.strictEqual(await host.run(`document.getElementById('settings').inert`), false, 'al cerrar el recorte vuelve la interacción');
   await until('el amigo ve la foto', () => guest.run(`!document.getElementById('friendImg').hidden && document.getElementById('friendOrb').classList.contains('has-photo')`));
-  await shot(host, 'account');
+  await shot(host, 'profile');
   await host.click('photoRemove');
   await until('el amigo ya no ve foto', () => guest.run(`document.getElementById('friendImg').hidden`));
   await host.run(`document.querySelector('#settings [data-close]').click()`);
-  console.log('ok  se puede subir, recortar y quitar la foto, y la ve el otro lado');
+  console.log('ok  la foto se coloca dentro del círculo (mover, zoom, cancelar), se guarda y la ve el otro lado');
 
   await host.click('muteMe');
   assert.strictEqual(await host.run(`document.getElementById('muteMe').getAttribute('aria-pressed')`), 'true');

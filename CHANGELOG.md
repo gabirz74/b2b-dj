@@ -1,5 +1,11 @@
 # Cambios
 
+## 0.5.0
+
+- Al elegir una foto se abre un recorte: se arrastra y se acerca dentro de un círculo para decidir qué se ve, y funciona igual en la bienvenida y en Ajustes.
+- Lo que antes se llamaba «cuenta» ahora es el perfil: bienvenida, ajustes y textos.
+- Los ejemplos de la bienvenida son genéricos.
+
 ## 0.4.0
 
 - Se quita el inicio de sesión con Google.
